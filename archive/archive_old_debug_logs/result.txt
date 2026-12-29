@@ -1,0 +1,2 @@
+OK: True
+PATH: C:\Users\Lenovo\cp\cicflow_output\capture_2025-12-06_01-46-01.pcap_Flow.labeled.csv

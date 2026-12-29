@@ -1,0 +1,32 @@
+# Large dataset files
+CICIDS2017/
+training_data/
+
+# Large model/feature files
+model_152_features.json
+model_nfstream_features.json
+model_nfstream_features_previous.json
+
+# Logs
+logs/
+*.log
+
+# Executables
+*.exe
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+
+# Flow captures
+flow_captures/
+cicflow_output/
+
+# VS Code
+.vscode/
+
+# Misc output
+test_v014_output

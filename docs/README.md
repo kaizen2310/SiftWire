@@ -51,9 +51,10 @@ python ai_whole_pipeline.py
 ## Project Structure
 
 - **`ai_whole_pipeline.py`**: Main service. Handles API, pcap processing, and orchestration.
-- **`retrain_model.py`**: Script for training the XGBoost model. Triggered automatically.
+- **`../model_training/retrain_model.py`**: Isolated script for training the XGBoost model. Triggered automatically.
+- **`../model_training/models/`**: Active and versioned training outputs.
 - **`final_tskark_extension/`**: Source code for the Chrome extension.
-- **`CICIDS2017/`**: Directory containing historical training data (CSVs) and the active model (`web_safety_model.joblib`).
+- **`CICIDS2017/`**: Directory containing historical training data (CSVs).
 - **`training_data/`**: Stores newly collected training data batches.
 - **`flow_captures/`**: Temporary storage for captured `.pcap` files.
 - **`cicflow_output/`**: Temporary storage for converted flow CSVs.
@@ -63,8 +64,8 @@ python ai_whole_pipeline.py
 The system is designed to be self-improving:
 1.  **Capture**: Traffic is captured and converted to CSV.
 2.  **Staging**: Processed CSVs are copied to `training_data/staging`.
-3.  **Retraining**: Every 20 minutes, `ai_whole_pipeline.py` triggers `retrain_model.py`.
-4.  **Update**: `retrain_model.py` combines old + new data, trains a new model, and replaces `web_safety_model.joblib`.
+3.  **Retraining**: Every 20 minutes, `ai_whole_pipeline.py` triggers `../model_training/retrain_model.py`.
+4.  **Update**: `../model_training/retrain_model.py` combines old + new data, trains a new model, and updates `../model_training/models/active/model_nfstream_features.json`.
 5.  **Reload**: The running pipeline detects the new model file and reloads it instantly.
 
 ## Configuration

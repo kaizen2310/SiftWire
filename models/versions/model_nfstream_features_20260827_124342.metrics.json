@@ -1,0 +1,49 @@
+{
+  "model_name": "model_nfstream_features",
+  "version": "20260827_124342",
+  "created_at": "2026-08-27T12:43:42",
+  "model_type": "xgboost.XGBClassifier",
+  "model_format": "xgboost_json",
+  "model_path": "C:\\Users\\shree\\projects\\safebrowse\\models\\versions\\model_nfstream_features_20260827_124342.json",
+  "active_model_path": "C:\\Users\\shree\\projects\\safebrowse\\models\\active\\model_nfstream_features.json",
+  "promoted_to_active": true,
+  "random_state": null,
+  "features_used_count": 31,
+  "features_used": [],
+  "missing_features": [],
+  "target_benign_rows": 200000,
+  "target_attack_rows": 200000,
+  "final_benign_rows": 200000,
+  "final_attack_rows": 200000,
+  "training_rows": 300000,
+  "test_rows": 100000,
+  "accuracy": 0.9945,
+  "classification_report": {
+    "Benign": {
+      "precision": 1.0,
+      "recall": 0.99,
+      "f1-score": 0.99,
+      "support": 50000
+    },
+    "Attack": {
+      "precision": 0.99,
+      "recall": 1.0,
+      "f1-score": 0.99,
+      "support": 50000
+    }
+  },
+  "confusion_matrix": {
+    "labels": [
+      "Benign",
+      "Attack"
+    ],
+    "matrix": []
+  },
+  "new_training_files": [],
+  "historical_files_used": [
+    "Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv",
+    "Thursday-WorkingHours-Afternoon-Infilteration.pcap_ISCX.csv",
+    "Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv"
+  ],
+  "metadata_source": "created from pasted retrain output after model file already existed"
+}
