@@ -1,6 +1,7 @@
-"""Optional forwarding bridge from the local SafeBrowse API to a remote dashboard."""
+"""Optional forwarding bridge from the local SiftWire API to the cloud dashboard."""
 
 from datetime import datetime, timezone
+import os
 import sys
 import time
 from urllib.parse import urlparse
@@ -13,19 +14,27 @@ LOCAL_API_BASE = config.BRIDGE_LOCAL_API_BASE
 LOCAL_ALERTS_URL = f"{LOCAL_API_BASE}/alerts"
 LOCAL_SAFE_URL = f"{LOCAL_API_BASE}/safe_urls"
 
-WEBSITE_BASE_URL = config.BRIDGE_WEBSITE_BASE_URL
+WEBSITE_BASE_URL = config.BRIDGE_WEBSITE_BASE_URL.rstrip("/")
 WEBSITE_UNSAFE_API = f"{WEBSITE_BASE_URL}/api/ingest/unsafe-url"
 WEBSITE_SAFE_API = f"{WEBSITE_BASE_URL}/api/ingest/safe-url"
 
 CHECK_INTERVAL = config.BRIDGE_CHECK_INTERVAL
-SOURCE_LABEL = config.BRIDGE_SOURCE_LABEL
+SOURCE_LABEL = os.environ.get("BRIDGE_SOURCE_LABEL", "siftwire_bridge").strip() or "siftwire_bridge"
+BRIDGE_API_KEY = os.environ.get("BRIDGE_API_KEY", "").strip()
 
 sent_unsafe = set()
 sent_safe = set()
 
 
+def _build_headers():
+    headers = {"Content-Type": "application/json"}
+    if BRIDGE_API_KEY:
+        headers["X-API-Key"] = BRIDGE_API_KEY
+    return headers
+
+
 def fetch_local_data(url):
-    """Fetch JSON data from the local SafeBrowse API."""
+    """Fetch JSON data from the local SiftWire API."""
     try:
         resp = requests.get(url, timeout=2)
         if resp.status_code == 200:
@@ -45,7 +54,7 @@ def get_domain(url):
 
 
 def send_unsafe_to_website(url, risk_score=0.99, category="Malicious Flow"):
-    """Send an unsafe parent domain to the configured remote ingestion endpoint."""
+    """Send an unsafe parent domain to /api/ingest/unsafe-url."""
     if not url or url == "unknown":
         return
     if not url.startswith("http"):
@@ -62,7 +71,9 @@ def send_unsafe_to_website(url, risk_score=0.99, category="Malicious Flow"):
         "detectedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
     try:
-        resp = requests.post(WEBSITE_UNSAFE_API, json=payload, timeout=30)
+        resp = requests.post(
+            WEBSITE_UNSAFE_API, json=payload, headers=_build_headers(), timeout=30
+        )
         if resp.status_code in (200, 201):
             print(f"[BRIDGE] >>> Sent UNSAFE: {url}")
         else:
@@ -73,7 +84,7 @@ def send_unsafe_to_website(url, risk_score=0.99, category="Malicious Flow"):
 
 
 def send_safe_to_website(url, category="Benign Flow"):
-    """Send a safe parent domain to the configured remote ingestion endpoint."""
+    """Send a safe parent domain directly to /api/ingest/safe-url."""
     if not url or url == "unknown":
         return
     if not url.startswith("http"):
@@ -90,9 +101,9 @@ def send_safe_to_website(url, category="Benign Flow"):
         "detectedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
     try:
-        # Workaround: remote /api/ingest/safe-url returned HTTP 500 during testing.
-        # Post low-risk entries to /api/ingest/unsafe-url until remote endpoint is fixed.
-        resp = requests.post(WEBSITE_UNSAFE_API, json=payload, timeout=30)
+        resp = requests.post(
+            WEBSITE_SAFE_API, json=payload, headers=_build_headers(), timeout=30
+        )
         if resp.status_code in (200, 201):
             print(f"[BRIDGE] >>> Sent SAFE: {url}")
         else:
@@ -103,10 +114,11 @@ def send_safe_to_website(url, category="Benign Flow"):
 
 
 def run_bridge():
-    print("[BRIDGE] Starting Bridge Service...")
+    print("[BRIDGE] Starting SiftWire Bridge Service...")
     print(f"[BRIDGE] Reading from: {LOCAL_API_BASE}")
     print(f"[BRIDGE] Sending to:   {WEBSITE_BASE_URL}")
     print(f"[BRIDGE] Source label: {SOURCE_LABEL}")
+    print(f"[BRIDGE] API key set:  {bool(BRIDGE_API_KEY)}")
     print("[BRIDGE] Press Ctrl+C to stop.\n")
 
     while True:
