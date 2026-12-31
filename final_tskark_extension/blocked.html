@@ -1,233 +1,183 @@
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SafeBrowse Shield - Site Blocked</title>
-    <style>
-      * {
-        margin: 0;
-        padding: 0;
-        box-sizing: border-box;
-      }
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Site Blocked — SiftWire</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --accent: #4f46e5;
+      --accent-hover: #4338ca;
+      --danger: #e11d48;
+      --danger-soft: #fff1f2;
+      --danger-border: #fecdd3;
+    }
 
-      body {
-        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-        min-height: 100vh;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: #333;
-      }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
 
-      .container {
-        background: white;
-        border-radius: 20px;
-        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.1);
-        padding: 40px;
-        max-width: 500px;
-        width: 90%;
-        text-align: center;
-        position: relative;
-        overflow: hidden;
-      }
+    body {
+      min-height: 100vh;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
 
-      .container::before {
-        content: '';
-        position: absolute;
-        top: 0;
-        left: 0;
-        right: 0;
-        height: 4px;
-        background: linear-gradient(90deg, #ff6b6b, #ffa500, #4ecdc4);
-      }
+    .card {
+      width: 100%;
+      max-width: 480px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 32px;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+    }
 
-      .shield-icon {
-        width: 80px;
-        height: 80px;
-        background: linear-gradient(135deg, #ff6b6b, #ff5252);
-        border-radius: 50%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        margin: 0 auto 20px;
-        box-shadow: 0 8px 25px rgba(255, 107, 107, 0.3);
-      }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
 
-      .shield-icon svg {
-        width: 40px;
-        height: 40px;
-        fill: white;
-      }
+    .logo {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      background: var(--accent);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      font-weight: 700;
+    }
 
-      h1 {
-        font-size: 24px;
-        font-weight: 700;
-        color: #2c3e50;
-        margin-bottom: 15px;
-        line-height: 1.3;
-      }
+    .brand span {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text);
+    }
 
-      .subtitle {
-        font-size: 16px;
-        color: #7f8c8d;
-        margin-bottom: 30px;
-        line-height: 1.5;
-      }
+    .alert-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--danger-soft);
+      color: var(--danger);
+      border: 1px solid var(--danger-border);
+      border-radius: 999px;
+      padding: 4px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 14px;
+    }
 
-      .warning-box {
-        background: #ffeaa7;
-        border: 2px solid #fdcb6e;
-        border-radius: 12px;
-        padding: 20px;
-        margin: 25px 0;
-      }
+    h1 {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin-bottom: 10px;
+    }
 
-      .warning-text {
-        font-size: 14px;
-        color: #2d3436;
-        font-weight: 500;
-      }
+    p {
+      font-size: 14px;
+      color: var(--muted);
+      line-height: 1.55;
+      margin-bottom: 22px;
+    }
 
-      .buttons {
-        display: flex;
-        gap: 15px;
-        margin-top: 30px;
-        flex-wrap: wrap;
-        justify-content: center;
-      }
+    .btn-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
 
-      .btn {
-        padding: 12px 24px;
-        border: none;
-        border-radius: 8px;
-        font-size: 14px;
-        font-weight: 600;
-        cursor: pointer;
-        transition: all 0.3s ease;
-        text-decoration: none;
-        display: inline-block;
-        min-width: 120px;
-      }
+    button {
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 10px 16px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
 
-      .btn-primary {
-        background: linear-gradient(135deg, #74b9ff, #0984e3);
-        color: white;
-        box-shadow: 0 4px 15px rgba(116, 185, 255, 0.3);
-      }
+    #goBackBtn {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
 
-      .btn-primary:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 6px 20px rgba(116, 185, 255, 0.4);
-      }
+    #goBackBtn:hover { background: var(--accent-hover); }
 
-      .btn-secondary {
-        background: #ddd;
-        color: #666;
-        border: 1px solid #ccc;
-      }
+    #showAdvancedBtn {
+      background: var(--surface);
+      color: var(--muted);
+    }
 
-      .btn-secondary:hover {
-        background: #e8e8e8;
-        transform: translateY(-1px);
-      }
+    #showAdvancedBtn:hover {
+      background: #f1f5f9;
+      color: var(--text);
+    }
 
-      .footer {
-        margin-top: 30px;
-        padding-top: 20px;
-        border-top: 1px solid #eee;
-        color: #999;
-        font-size: 12px;
-      }
+    #advanced {
+      display: none;
+      margin-top: 18px;
+      padding: 14px;
+      border-radius: 10px;
+      background: var(--danger-soft);
+      border: 1px solid var(--danger-border);
+    }
 
-      #advanced {
-        margin-top: 20px;
-        padding: 20px;
-        background: #f8f9fa;
-        border-radius: 12px;
-        border: 1px solid #e9ecef;
-      }
+    #advanced p {
+      font-size: 12px;
+      color: #9f1239;
+      margin-bottom: 10px;
+    }
 
-      .risk-warning {
-        color: #e74c3c;
-        font-size: 14px;
-        margin-bottom: 15px;
-        font-weight: 600;
-      }
+    #proceedBtn {
+      background: var(--danger);
+      color: #fff;
+      border-color: var(--danger);
+      font-size: 12px;
+      padding: 8px 13px;
+    }
 
-      .btn-danger {
-        background: #e74c3c;
-        color: white;
-        border: none;
-      }
-
-      .btn-danger:hover {
-        background: #c0392b;
-        transform: translateY(-1px);
-      }
-
-      @media (max-width: 480px) {
-        .container {
-          padding: 30px 20px;
-          margin: 20px;
-        }
-        
-        h1 {
-          font-size: 20px;
-        }
-        
-        .buttons {
-          flex-direction: column;
-        }
-        
-        .btn {
-          width: 100%;
-        }
-      }
-    </style>
-  </head>
-  <body>
-    <div class="container">
-      <div class="shield-icon">
-        <svg viewBox="0 0 24 24">
-          <path d="M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M12,7C13.4,7 14.8,8.6 14.8,10.1V11.1C15.4,11.4 16,12 16,12.8V16.2C16,17.1 15.1,18 14.2,18H9.8C8.9,18 8,17.1 8,16.2V12.8C8,12 8.6,11.4 9.2,11.1V10.1C9.2,8.6 10.6,7 12,7M12,8.2C11.2,8.2 10.5,8.7 10.5,10.1V11.1H13.5V10.1C13.5,8.7 12.8,8.2 12,8.2Z"/>
-        </svg>
-      </div>
-      
-      <h1>🛡️ Website Blocked for Your Safety</h1>
-      <p class="subtitle">SafeBrowse Shield has detected potentially harmful content on this website</p>
-      
-      <div class="warning-box">
-        <p class="warning-text">
-          ⚠️ This site may contain malware, phishing attempts, or other security threats that could harm your device or compromise your personal information.
-        </p>
-      </div>
-      
-      <div class="buttons">
-        <button class="btn btn-primary" id="goBackBtn">
-          ← Go Back Safely
-        </button>
-        <button class="btn btn-secondary" id="showAdvancedBtn">
-          Visit Anyways
-        </button>
-      </div>
-      
-      <div id="advanced" style="display: none;">
-        <p class="risk-warning">
-          ⚠️ Proceeding may put your device at risk
-        </p>
-        <button class="btn btn-danger" id="proceedBtn">
-          I Understand the Risks - Continue to Site
-        </button>
-      </div>
-      
-      <div class="footer">
-        <p>Protected by SafeBrowse Shield Extension</p>
-        <p>Your security is our priority</p>
-      </div>
+    #proceedBtn:hover { background: #be123c; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand">
+      <div class="logo">SW</div>
+      <span>SiftWire</span>
     </div>
 
-    <script src="blocked.js"></script>
-  </body>
+    <div class="alert-badge">Blocked by SiftWire</div>
+    <h1>This connection was stopped</h1>
+    <p>
+      SiftWire blocked this domain because it matched a threat feed rule, redirect rule, or was flagged by the local flow-classification engine.
+    </p>
+
+    <div class="btn-row">
+      <button id="goBackBtn" type="button">Go Back Safely</button>
+      <button id="showAdvancedBtn" type="button">Visit Anyways</button>
+    </div>
+
+    <div id="advanced">
+      <p>Continuing will temporarily bypass SiftWire blocking for this domain.</p>
+      <button id="proceedBtn" type="button">Proceed to Site</button>
+    </div>
+  </div>
+
+  <script src="blocked.js"></script>
+</body>
 </html>

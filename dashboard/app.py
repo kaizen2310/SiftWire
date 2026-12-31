@@ -1,8 +1,8 @@
-"""Self-hosted SafeBrowse Cloud Dashboard & Ingestion API.
+"""Self-hosted SiftWire Cloud Dashboard & Ingestion API.
 
 Database backend:
 - Set DATABASE_URL (e.g., Neon or Supabase PostgreSQL) for persistent cloud storage.
-- Leave DATABASE_URL unset to fall back to local SQLite (safebrowse.db).
+- Leave DATABASE_URL unset to fall back to local SQLite (siftwire.db).
 """
 
 import csv
@@ -21,7 +21,7 @@ if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
 USE_POSTGRES = DATABASE_URL.startswith("postgresql://")
 
-DB_PATH = os.environ.get("DASHBOARD_DB_PATH", os.path.join(BASE_DIR, "safebrowse.db"))
+DB_PATH = os.environ.get("DASHBOARD_DB_PATH", os.path.join(BASE_DIR, "siftwire.db"))
 API_KEY = os.environ.get("DASHBOARD_API_KEY", "").strip()
 
 app = Flask(__name__, template_folder=os.path.join(BASE_DIR, "templates"))
@@ -62,7 +62,7 @@ def init_db():
                     risk_score DOUBLE PRECISION NOT NULL DEFAULT 0.0,
                     risk_level TEXT NOT NULL DEFAULT 'Low',
                     category TEXT NOT NULL DEFAULT 'Benign Flow',
-                    source TEXT NOT NULL DEFAULT 'safebrowse_bridge',
+                    source TEXT NOT NULL DEFAULT 'siftwire_bridge',
                     detected_at TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 )
@@ -78,7 +78,7 @@ def init_db():
                     risk_score REAL NOT NULL DEFAULT 0.0,
                     risk_level TEXT NOT NULL DEFAULT 'Low',
                     category TEXT NOT NULL DEFAULT 'Benign Flow',
-                    source TEXT NOT NULL DEFAULT 'safebrowse_bridge',
+                    source TEXT NOT NULL DEFAULT 'siftwire_bridge',
                     detected_at TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 )
@@ -123,7 +123,7 @@ def store_event(payload, default_level="High", default_score=0.99, default_categ
 
     risk_level = str(payload.get("riskLevel") or default_level).strip() or default_level
     category = str(payload.get("category") or default_category).strip() or default_category
-    source = str(payload.get("source") or "safebrowse_bridge").strip() or "safebrowse_bridge"
+    source = str(payload.get("source") or "siftwire_bridge").strip() or "siftwire_bridge"
     now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     detected_at = str(payload.get("detectedAt") or now_iso).strip() or now_iso
 
@@ -285,7 +285,7 @@ def export_csv():
     return Response(
         buf.getvalue(),
         mimetype="text/csv",
-        headers={"Content-Disposition": "attachment; filename=safebrowse_events.csv"},
+        headers={"Content-Disposition": "attachment; filename=siftwire_events.csv"},
     )
 
 

@@ -1,596 +1,253 @@
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Tshark SafeBrowse</title>
-    <style>
-      * {
-        margin: 0;
-        padding: 0;
-        box-sizing: border-box;
-      }
-
-      @keyframes gradientShift {
-        0% { background-position: 0% 50%; }
-        50% { background-position: 100% 50%; }
-        100% { background-position: 0% 50%; }
-      }
-
-      @keyframes pulse {
-        0%, 100% { transform: scale(1); }
-        50% { transform: scale(1.05); }
-      }
-
-      @keyframes float {
-        0%, 100% { transform: translateY(0px); }
-        50% { transform: translateY(-10px); }
-      }
-
-      @keyframes shimmer {
-        0% { background-position: -1000px 0; }
-        100% { background-position: 1000px 0; }
-      }
-
-      @keyframes rotate {
-        from { transform: rotate(0deg); }
-        to { transform: rotate(360deg); }
-      }
-
-      @keyframes fadeIn {
-        from { opacity: 0; transform: translateY(10px); }
-        to { opacity: 1; transform: translateY(0); }
-      }
-
-      body {
-        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-        width: 320px;
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 50%, #667eea 100%);
-        background-size: 200% 200%;
-        animation: gradientShift 15s ease infinite;
-        color: #333;
-      }
-
-      .header {
-        background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
-        padding: 20px;
-        text-align: center;
-        border-radius: 0 0 20px 20px;
-        margin-bottom: 1px;
-        animation: fadeIn 0.5s ease;
-        position: relative;
-        overflow: hidden;
-      }
-
-      /* Multiple bubbles in header */
-      .header .bubble {
-        position: absolute;
-        border-radius: 50%;
-        background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.6), rgba(116, 185, 255, 0.3));
-        opacity: 0;
-        animation: floatUpBubble 15s infinite ease-in-out;
-      }
-
-      .header .bubble:nth-child(1) {
-        width: 40px;
-        height: 40px;
-        left: 10%;
-        animation-delay: 0s;
-        animation-duration: 12s;
-      }
-
-      .header .bubble:nth-child(2) {
-        width: 60px;
-        height: 60px;
-        left: 25%;
-        animation-delay: 3s;
-        animation-duration: 15s;
-      }
-
-      .header .bubble:nth-child(3) {
-        width: 35px;
-        height: 35px;
-        left: 50%;
-        animation-delay: 1.5s;
-        animation-duration: 13s;
-      }
-
-      .header .bubble:nth-child(4) {
-        width: 50px;
-        height: 50px;
-        left: 70%;
-        animation-delay: 4s;
-        animation-duration: 14s;
-      }
-
-      .header .bubble:nth-child(5) {
-        width: 45px;
-        height: 45px;
-        left: 85%;
-        animation-delay: 2s;
-        animation-duration: 16s;
-      }
-
-      @keyframes floatUpBubble {
-        0% {
-          bottom: -60px;
-          transform: translateX(0) scale(0.8);
-          opacity: 0;
-        }
-        10% {
-          opacity: 0.6;
-        }
-        50% {
-          transform: translateX(20px) scale(1.1);
-          opacity: 0.5;
-        }
-        80% {
-          opacity: 0.3;
-        }
-        100% {
-          bottom: 120%;
-          transform: translateX(-15px) scale(0.9);
-          opacity: 0;
-        }
-      }
-
-      .logo {
-        position: relative;
-        z-index: 10;
-      }
-
-      .app-name,
-      .tagline {
-        position: relative;
-        z-index: 10;
-      }
-
-      .logo {
-        width: 50px;
-        height: 50px;
-        background: linear-gradient(135deg, #74b9ff, #0984e3);
-        border-radius: 50%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        margin: 0 auto 10px;
-        box-shadow: 0 4px 15px rgba(116, 185, 255, 0.3);
-        position: relative;
-        overflow: hidden;
-        z-index: 2;
-      }
-
-      .logo::before {
-        content: '';
-        position: absolute;
-        top: -50%;
-        left: -50%;
-        width: 200%;
-        height: 200%;
-        background: linear-gradient(
-          to bottom,
-          rgba(255, 255, 255, 0) 0%,
-          rgba(255, 255, 255, 0.3) 50%,
-          rgba(255, 255, 255, 0) 100%
-        );
-        animation: shimmer 3s infinite;
-      }
-
-      .logo img {
-        width: 32px;
-        height: 32px;
-      }
-
-      .app-name {
-        font-size: 18px;
-        font-weight: 700;
-        color: #2c3e50;
-        margin-bottom: 5px;
-      }
-
-      .tagline {
-        font-size: 12px;
-        color: #7f8c8d;
-      }
-
-      .main-content {
-        background: linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%);
-        margin: 1px 0;
-        padding: 20px;
-        animation: fadeIn 0.6s ease;
-        position: relative;
-        overflow: hidden;
-      }
-
-      /* Multiple bubbles in main content */
-      .main-content .bubble {
-        position: absolute;
-        border-radius: 50%;
-        background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.6), rgba(85, 239, 196, 0.3));
-        opacity: 0;
-        animation: floatUpMain 15s infinite ease-in-out;
-      }
-
-      .main-content .bubble:nth-child(1) {
-        width: 50px;
-        height: 50px;
-        left: 5%;
-        animation-delay: 0s;
-        animation-duration: 14s;
-      }
-
-      .main-content .bubble:nth-child(2) {
-        width: 70px;
-        height: 70px;
-        left: 20%;
-        animation-delay: 5s;
-        animation-duration: 18s;
-        background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.6), rgba(253, 203, 110, 0.3));
-      }
-
-      .main-content .bubble:nth-child(3) {
-        width: 45px;
-        height: 45px;
-        left: 40%;
-        animation-delay: 2s;
-        animation-duration: 16s;
-        background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.6), rgba(253, 121, 168, 0.3));
-      }
-
-      .main-content .bubble:nth-child(4) {
-        width: 55px;
-        height: 55px;
-        left: 60%;
-        animation-delay: 7s;
-        animation-duration: 15s;
-      }
-
-      .main-content .bubble:nth-child(5) {
-        width: 65px;
-        height: 65px;
-        left: 75%;
-        animation-delay: 3s;
-        animation-duration: 17s;
-        background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.6), rgba(116, 185, 255, 0.3));
-      }
-
-      .main-content .bubble:nth-child(6) {
-        width: 40px;
-        height: 40px;
-        left: 90%;
-        animation-delay: 8s;
-        animation-duration: 13s;
-        background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.6), rgba(253, 203, 110, 0.3));
-      }
-
-      @keyframes floatUpMain {
-        0% {
-          bottom: -80px;
-          transform: translateX(0) scale(0.7);
-          opacity: 0;
-        }
-        10% {
-          opacity: 0.7;
-        }
-        50% {
-          transform: translateX(-25px) scale(1.15);
-          opacity: 0.6;
-        }
-        80% {
-          opacity: 0.3;
-        }
-        100% {
-          bottom: 110%;
-          transform: translateX(20px) scale(0.85);
-          opacity: 0;
-        }
-      }
-
-      .toggle-container,
-      .status-card {
-        position: relative;
-        z-index: 1;
-      }
-
-      .status-card {
-        background: linear-gradient(135deg, #55efc4, #00cec9);
-        border-radius: 12px;
-        padding: 15px;
-        text-align: center;
-        margin-bottom: 20px;
-        color: white;
-        box-shadow: 0 4px 15px rgba(85, 239, 196, 0.2);
-        transition: all 0.3s ease;
-        position: relative;
-        overflow: hidden;
-      }
-
-      .status-card::before {
-        content: '';
-        position: absolute;
-        top: -50%;
-        left: -50%;
-        width: 200%;
-        height: 200%;
-        background: linear-gradient(
-          to bottom right,
-          rgba(255, 255, 255, 0) 0%,
-          rgba(255, 255, 255, 0.2) 50%,
-          rgba(255, 255, 255, 0) 100%
-        );
-        animation: shimmer 4s infinite;
-      }
-
-      .status-card:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 6px 20px rgba(85, 239, 196, 0.3);
-      }
-
-      .status-card.disabled {
-        background: linear-gradient(135deg, #fd79a8, #fdcb6e);
-      }
-
-      .status-icon {
-        font-size: 24px;
-        margin-bottom: 8px;
-        display: inline-block;
-        animation: pulse 2s ease-in-out infinite;
-      }
-
-      .status-text {
-        font-size: 14px;
-        font-weight: 600;
-        margin-bottom: 5px;
-      }
-
-      .status-subtitle {
-        font-size: 12px;
-        opacity: 0.9;
-      }
-
-      .toggle-section {
-        margin-bottom: 20px;
-      }
-
-      .toggle-container {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        background: #f8f9fa;
-        border-radius: 12px;
-        padding: 15px;
-        border: 1px solid #e9ecef;
-        margin-bottom: 10px;
-        transition: all 0.3s ease;
-        animation: fadeIn 0.7s ease;
-      }
-
-      .toggle-container:hover {
-        background: #f1f3f5;
-        border-color: #dee2e6;
-        transform: translateX(2px);
-      }
-
-      .toggle-info h4 {
-        font-size: 14px;
-        font-weight: 600;
-        color: #2c3e50;
-        margin-bottom: 3px;
-      }
-
-      .toggle-info p {
-        font-size: 12px;
-        color: #7f8c8d;
-        line-height: 1.3;
-      }
-
-      .toggle-switch {
-        position: relative;
-        width: 50px;
-        height: 26px;
-        background: #ddd;
-        border-radius: 26px;
-        cursor: pointer;
-        transition: all 0.3s ease;
-      }
-
-      .toggle-switch:hover {
-        transform: scale(1.05);
-      }
-
-      .toggle-switch.active {
-        background: linear-gradient(135deg, #74b9ff, #0984e3);
-        box-shadow: 0 0 15px rgba(116, 185, 255, 0.5);
-      }
-
-      .toggle-switch::before {
-        content: '';
-        position: absolute;
-        top: 2px;
-        left: 2px;
-        width: 22px;
-        height: 22px;
-        background: white;
-        border-radius: 50%;
-        transition: all 0.3s cubic-bezier(0.68, -0.55, 0.265, 1.55);
-        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-      }
-
-      .toggle-switch.active::before {
-        transform: translateX(24px);
-      }
-
-      .tshark-controls {
-        display: flex;
-        gap: 10px;
-        margin-top: 10px;
-      }
-
-      .btn {
-        flex: 1;
-        padding: 10px;
-        border: none;
-        border-radius: 8px;
-        font-size: 12px;
-        font-weight: 600;
-        cursor: pointer;
-        transition: all 0.3s ease;
-        position: relative;
-        overflow: hidden;
-      }
-
-      .btn::before {
-        content: '';
-        position: absolute;
-        top: 50%;
-        left: 50%;
-        width: 0;
-        height: 0;
-        border-radius: 50%;
-        background: rgba(255, 255, 255, 0.3);
-        transform: translate(-50%, -50%);
-        transition: width 0.6s, height 0.6s;
-      }
-
-      .btn:active::before {
-        width: 300px;
-        height: 300px;
-      }
-
-      .btn-start {
-        background: linear-gradient(135deg, #00b894, #00a884);
-        color: white;
-        box-shadow: 0 4px 10px rgba(0, 184, 148, 0.3);
-      }
-      
-      .btn-start:hover { 
-        transform: translateY(-2px);
-        box-shadow: 0 6px 15px rgba(0, 184, 148, 0.4);
-      }
-
-      .btn-stop {
-        background: linear-gradient(135deg, #ff7675, #d63031);
-        color: white;
-        box-shadow: 0 4px 10px rgba(255, 118, 117, 0.3);
-      }
-      
-      .btn-stop:hover { 
-        transform: translateY(-2px);
-        box-shadow: 0 6px 15px rgba(255, 118, 117, 0.4);
-      }
-
-      .btn:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
-        transform: none !important;
-      }
-
-      .btn:disabled:hover {
-        box-shadow: none;
-      }
-
-      #captureStatus {
-        transition: all 0.3s ease;
-      }
-
-      #captureStatus.active {
-        animation: pulse 1.5s ease-in-out infinite;
-      }
-
-      .footer {
-        background: rgba(255, 255, 255, 0.1);
-        padding: 15px 20px;
-        text-align: center;
-        border-radius: 20px 20px 0 0;
-        animation: fadeIn 0.8s ease;
-        backdrop-filter: blur(10px);
-      }
-
-      .footer-text {
-        font-size: 11px;
-        color: rgba(255, 255, 255, 0.8);
-        margin-bottom: 5px;
-      }
-
-      .version {
-        font-size: 10px;
-        color: rgba(255, 255, 255, 0.6);
-      }
-
-      /* Rotating border effect for active capture */
-      .toggle-container.capturing {
-        position: relative;
-        border: 2px solid transparent;
-        background: linear-gradient(#f8f9fa, #f8f9fa) padding-box,
-                    linear-gradient(45deg, #74b9ff, #0984e3, #74b9ff) border-box;
-        animation: rotateBorder 3s linear infinite;
-      }
-
-      @keyframes rotateBorder {
-        0% { filter: hue-rotate(0deg); }
-        100% { filter: hue-rotate(360deg); }
-      }
-    </style>
-  </head>
-  <body>
-    <div class="header">
-      <span class="bubble"></span>
-      <span class="bubble"></span>
-      <span class="bubble"></span>
-      <span class="bubble"></span>
-      <span class="bubble"></span>
-      
-      <div class="logo">
-        <img src="icon.png" alt="Logo">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SiftWire</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --accent: #4f46e5;
+      --accent-hover: #4338ca;
+      --accent-soft: #eef2ff;
+      --safe: #059669;
+      --safe-soft: #ecfdf5;
+      --danger: #e11d48;
+      --danger-soft: #fff1f2;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      width: 340px;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .logo {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand h1 { font-size: 15px; font-weight: 700; letter-spacing: -0.02em; }
+    .brand p { font-size: 11px; color: var(--muted); }
+
+    .version {
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 3px 8px;
+      border-radius: 999px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      margin-bottom: 12px;
+    }
+
+    .status-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .status-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .status-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--safe-soft);
+      display: grid;
+      place-items: center;
+      font-size: 18px;
+    }
+
+    #statusCard.disabled .status-icon {
+      background: var(--danger-soft);
+    }
+
+    #statusText {
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    #statusSubtitle {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 1px;
+    }
+
+    .toggle {
+      width: 44px;
+      height: 24px;
+      border-radius: 999px;
+      background: #cbd5e1;
+      position: relative;
+      cursor: pointer;
+      transition: background 0.18s ease;
+      flex-shrink: 0;
+    }
+
+    .toggle::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
+      transition: transform 0.18s ease;
+    }
+
+    .toggle.active { background: var(--safe); }
+    .toggle.active::after { transform: translateX(20px); }
+
+    .section-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+
+    #captureStatus {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-bottom: 10px;
+    }
+
+    .btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    button {
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 9px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+
+    #startBtn {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+
+    #startBtn:hover:not(:disabled) { background: var(--accent-hover); }
+
+    #stopBtn {
+      background: var(--surface);
+      color: var(--danger);
+      border-color: #fecdd3;
+    }
+
+    #stopBtn:hover:not(:disabled) { background: var(--danger-soft); }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .endpoints {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+      padding: 0 2px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">
+      <div class="logo">SW</div>
+      <div>
+        <h1>SiftWire</h1>
+        <p>Flow sifting &amp; domain blocking</p>
       </div>
-      <div class="app-name">Tshark SafeBrowse</div>
-      <div class="tagline">Combined Security Shield</div>
     </div>
+    <span class="version">v1.0.0</span>
+  </div>
 
-    <div class="main-content">
-      <span class="bubble"></span>
-      <span class="bubble"></span>
-      <span class="bubble"></span>
-      <span class="bubble"></span>
-      <span class="bubble"></span>
-      <span class="bubble"></span>
-      
-      <div class="status-card" id="statusCard">
+  <div class="card" id="statusCard">
+    <div class="status-row">
+      <div class="status-left">
         <div class="status-icon" id="statusIcon">🛡️</div>
-        <div class="status-text" id="statusText">Protection Active</div>
-        <div class="status-subtitle" id="statusSubtitle">SafeBrowse + Tshark Ready</div>
-      </div>
-
-      <div class="toggle-section">
-        <!-- SafeBrowse Toggle -->
-        <div class="toggle-container">
-          <div class="toggle-info">
-            <h4>SafeBrowse Shield</h4>
-            <p>Block malicious sites & ads</p>
-          </div>
-          <div class="toggle-switch active" id="toggleSwitch"></div>
-        </div>
-
-        <!-- Tshark Controls -->
-        <div class="toggle-container" id="tsharkContainer" style="display:block;">
-          <div class="toggle-info" style="margin-bottom:10px;">
-            <h4>Network Capture</h4>
-            <p>Tshark Analysis & AI Blocking</p>
-            <p id="captureStatus" style="color:#0984e3; font-weight:bold; margin-top:4px;">Status: Idle</p>
-          </div>
-          <div class="tshark-controls">
-            <button class="btn btn-start" id="startBtn">Start Capture</button>
-            <button class="btn btn-stop" id="stopBtn">Stop Capture</button>
-          </div>
+        <div>
+          <div id="statusText">Protection Active</div>
+          <div id="statusSubtitle">SiftWire is guarding you</div>
         </div>
       </div>
+      <div class="toggle active" id="toggleSwitch" role="switch" aria-label="Toggle SiftWire protection"></div>
     </div>
+  </div>
 
-    <div class="footer">
-      <div class="footer-text">Advanced Traffic Analysis</div>
-      <div class="version">Version 1.0.0</div>
+  <div class="card">
+    <div class="section-label">Packet Capture &amp; ML Pipeline</div>
+    <div id="captureStatus">Status: Idle</div>
+    <div class="btn-row">
+      <button id="startBtn" type="button">Start Capture</button>
+      <button id="stopBtn" type="button" disabled>Stop Capture</button>
     </div>
+  </div>
 
-    <script src="popup.js"></script>
-  </body>
+  <div class="endpoints">
+    <span>Capture: 127.0.0.1:5000</span>
+    <span>Engine: 127.0.0.1:5001</span>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
 </html>

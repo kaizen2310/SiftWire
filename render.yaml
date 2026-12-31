@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: safebrowse-dashboard
+    name: siftwire-dashboard
     runtime: python
     rootDir: dashboard
     buildCommand: pip install -r requirements.txt

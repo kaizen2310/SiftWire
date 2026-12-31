@@ -1,48 +1,48 @@
 {
-    "manifest_version": 3,
-    "name": "Tshark SafeBrowse Shield",
-    "version": "1.0.0",
-    "description": "Combined protection: SafeBrowse blocking + Tshark traffic capture and AI analysis.",
-    "permissions": [
-        "storage",
-        "declarativeNetRequest",
-        "declarativeNetRequestWithHostAccess",
-        "alarms",
-        "tabs",
-        "webRequest"
-    ],
-    "host_permissions": [
-        "<all_urls>",
-        "http://127.0.0.1:5001/*",
-        "http://127.0.0.1:5000/*"
-    ],
-    "background": {
-        "service_worker": "background.js"
-    },
-    "action": {
-        "default_popup": "popup.html",
-        "default_icon": "icon.png"
-    },
-    "icons": {
-        "128": "icon.png"
-    },
-    "declarative_net_request": {
-        "rule_resources": [
-            {
-                "id": "ruleset_1",
-                "enabled": true,
-                "path": "rules.json"
-            }
-        ]
-    },
-    "web_accessible_resources": [
-        {
-            "resources": [
-                "blocked.html"
-            ],
-            "matches": [
-                "<all_urls>"
-            ]
-        }
+  "manifest_version": 3,
+  "name": "SiftWire",
+  "version": "1.0.0",
+  "description": "Real-time flow sifting and domain-level browser blocking powered by Tshark, NFStream, and XGBoost.",
+  "permissions": [
+    "storage",
+    "declarativeNetRequest",
+    "declarativeNetRequestWithHostAccess",
+    "alarms",
+    "tabs",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "<all_urls>",
+    "http://127.0.0.1:5001/*",
+    "http://127.0.0.1:5000/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": "icon.png"
+  },
+  "icons": {
+    "128": "icon.png"
+  },
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "ruleset_1",
+        "enabled": true,
+        "path": "rules.json"
+      }
     ]
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "blocked.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
 }
