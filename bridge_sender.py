@@ -19,7 +19,7 @@ WEBSITE_UNSAFE_API = f"{WEBSITE_BASE_URL}/api/ingest/unsafe-url"
 WEBSITE_SAFE_API = f"{WEBSITE_BASE_URL}/api/ingest/safe-url"
 
 CHECK_INTERVAL = config.BRIDGE_CHECK_INTERVAL
-SOURCE_LABEL = os.environ.get("BRIDGE_SOURCE_LABEL", "siftwire_bridge").strip() or "siftwire_bridge"
+SOURCE_LABEL = config.BRIDGE_SOURCE_LABEL
 BRIDGE_API_KEY = os.environ.get("BRIDGE_API_KEY", "").strip()
 
 sent_unsafe = set()

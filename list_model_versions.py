@@ -1,4 +1,4 @@
-"""Inspect active and versioned SafeBrowse model metadata JSON files."""
+"""Inspect active and versioned SiftWire model metadata JSON files."""
 
 import glob
 import json

@@ -1,5 +1,5 @@
 [project]
-name = "safebrowse"
+name = "siftwire"
 version = "1.0.0"
 description = "Real-time network flow intrusion detection and browser-level blocking using Tshark, NFStream, XGBoost, and a Manifest V3 Chrome Extension."
 readme = "README.md"

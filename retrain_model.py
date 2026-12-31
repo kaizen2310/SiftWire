@@ -1,4 +1,4 @@
-"""Top-level wrapper that runs the SafeBrowse training script."""
+"""Top-level wrapper that runs the SiftWire training script."""
 
 import runpy
 

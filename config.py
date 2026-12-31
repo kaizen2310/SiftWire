@@ -1,4 +1,4 @@
-"""Centralized environment-based configuration for SafeBrowse.
+"""Centralized environment-based configuration for SiftWire.
 
 Loads optional key=value pairs from a local .env file without requiring
 third-party dependencies, then exposes portable defaults relative to the
@@ -123,7 +123,7 @@ TSHARK_CAPTURE_DURATION = _get_int("TSHARK_CAPTURE_DURATION", 60)
 # Optional Cloud Forwarding Bridge
 BRIDGE_LOCAL_API_BASE = _get_str("BRIDGE_LOCAL_API_BASE", f"http://{API_HOST}:{API_PORT}")
 BRIDGE_WEBSITE_BASE_URL = _get_str(
-    "BRIDGE_WEBSITE_BASE_URL", "https://webguard-ofao.onrender.com"
+    "BRIDGE_WEBSITE_BASE_URL", "http://127.0.0.1:8080"
 )
 BRIDGE_CHECK_INTERVAL = _get_int("BRIDGE_CHECK_INTERVAL", 2)
-BRIDGE_SOURCE_LABEL = _get_str("BRIDGE_SOURCE_LABEL", "safebrowse_bridge")
+BRIDGE_SOURCE_LABEL = _get_str("BRIDGE_SOURCE_LABEL", "siftwire_bridge")

@@ -13,12 +13,11 @@ let polling = false;
 const pollAlarmName = "ai_server_poll";
 
 
-async function updateSafeBrowseRules() {
+async function updateSiftWireRules() {
     try {
-        console.log(" [SafeBrowse] Starting rules update...");
+        console.log(" [SiftWire] Starting rules update...");
 
         const maliciousSources = [
-            // "https://webguard-ofao.onrender.com/api/unsafe-urls/feed",
             "https://openphish.com/feed.txt",
             "https://urlhaus.abuse.ch/downloads/text/",
             "https://phishunt.io/feed.txt",
@@ -91,10 +90,10 @@ async function updateSafeBrowseRules() {
             adRulesCount: adBlockRules.length
         });
 
-        console.log(`✅ [SafeBrowse] Updated ${allRules.length} rules.`);
+        console.log(`✅ [SiftWire] Updated ${allRules.length} rules.`);
 
     } catch (e) {
-        console.error(" [SafeBrowse] Failed to update rules", e);
+        console.error(" [SiftWire] Failed to update rules", e);
     }
 }
 
@@ -236,9 +235,9 @@ function stopPolling() {
 
 
 chrome.runtime.onInstalled.addListener(() => {
-    console.log(" Tshark SafeBrowse Shield installed");
+    console.log(" Tshark SiftWire Shield installed");
     chrome.storage.local.set({ enabled: true });
-    updateSafeBrowseRules();
+    updateSiftWireRules();
     updateTsharkRules(); 
 });
 
@@ -246,7 +245,7 @@ chrome.runtime.onStartup.addListener(() => {
     console.log(" Browser started");
     chrome.storage.local.get("enabled", ({ enabled }) => {
         if (enabled !== false) {
-            updateSafeBrowseRules();
+            updateSiftWireRules();
             updateTsharkRules(); 
         }
     });
@@ -275,7 +274,7 @@ chrome.runtime.onStartup.addListener(() => {
 chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === "updateRules") {
         chrome.storage.local.get("enabled", ({ enabled }) => {
-            if (enabled !== false) updateSafeBrowseRules();
+            if (enabled !== false) updateSiftWireRules();
         });
     } else if (alarm.name === pollAlarmName && polling) {
         updateTsharkRules();
@@ -289,13 +288,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === "toggle") {
         console.log(`🔧 Toggle received: ${msg.enabled ? 'ON' : 'OFF'}`);
         if (msg.enabled) {
-            updateSafeBrowseRules();
+            updateSiftWireRules();
         } else {
             chrome.declarativeNetRequest.updateDynamicRules({
                 removeRuleIds: Array.from({ length: 5000 }, (_, i) => i + 1),
                 addRules: []
             });
-            console.log(" SafeBrowse rules removed");
+            console.log(" SiftWire rules removed");
         }
     } else if (msg.type === "bypass") {
         try {

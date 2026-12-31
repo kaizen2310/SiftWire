@@ -1,445 +1,482 @@
-# SafeBrowse (Tshark SafeBrowse Shield)
+# SiftWire
 
-**Real-time network flow intrusion detection and browser-level blocking powered by Tshark, NFStream, XGBoost, and a Manifest V3 Chrome Extension.**
+**Real-time flow sifting and domain-level browser blocking powered by Tshark, NFStream, XGBoost, a Manifest V3 Chrome Extension, and a self-hosted cloud dashboard.**
 
-SafeBrowse combines packet-level network flow analysis with browser-level request attribution so that malicious traffic patterns detected in raw network flows can be mapped back to the originating **parent domain** and blocked automatically inside Google Chrome. The system bridges both layers over local REST APIs (`127.0.0.1:5000` and `127.0.0.1:5001`) and includes a configurable continuous pseudo-label retraining loop and an optional remote forwarding bridge.
-
----
+SiftWire splits intrusion detection cleanly between the **edge (your local machine)** and the **cloud (a lightweight PostgreSQL-backed dashboard)**. Packet capture, statistical flow extraction, XGBoost inference, and Chrome `declarativeNetRequest` blocking run locally for privacy and zero cloud ML cost—while detected domain verdicts stream over an authenticated REST bridge into a crisp light SaaS monitoring dashboard.
 
 ## Table of Contents
 
-1. [Project Overview](#1-project-overview)
-2. [Key Features](#2-key-features)
-3. [Application Preview & Assets](#3-application-preview--assets)
-4. [Technical Architecture](#4-technical-architecture)
-5. [How It Works Under the Hood](#5-how-it-works-under-the-hood)
-6. [API Reference](#6-api-reference)
-7. [Technology Stack](#7-technology-stack)
-8. [Repository Structure](#8-repository-structure)
-9. [Setup and Installation](#9-setup-and-installation)
-10. [Usage Guide & End-to-End Walkthrough](#10-usage-guide--end-to-end-walkthrough)
-11. [Testing and Verification](#11-testing-and-verification)
-12. [Configuration Reference](#12-configuration-reference)
-13. [Limitations and Future Improvements](#13-limitations-and-future-improvements)
-14. [Additional Documentation](#14-additional-documentation)
+ 1. [Project Overview](#1-project-overview)
 
----
+ 2. [Key Features](#2-key-features)
+
+ 3. [Technical Architecture](#3-technical-architecture)
+
+ 4. [How It Works Under the Hood](#4-how-it-works-under-the-hood)
+
+ 5. [API Reference](#5-api-reference)
+
+ 6. [Technology Stack](#6-technology-stack)
+
+ 7. [Repository Structure](#7-repository-structure)
+
+ 8. [Local Setup with `uv`](#8-local-setup-with-uv)
+
+ 9. [Running Locally & End-to-End Smoke Test](#9-running-locally--end-to-end-smoke-test)
+
+10. [Deploying the Cloud Dashboard](#10-deploying-the-cloud-dashboard)
+
+11. [Testing & Verified Results](#11-testing--verified-results)
+
+12. [Configuration Reference](#12-configuration-reference)
+
+13. [Limitations & Troubleshooting](#13-limitations--troubleshooting)
 
 ## 1. Project Overview
 
-Traditional browser protection relies primarily on static threat feeds, which cannot detect novel or behavioral network threats until a domain is listed. Conversely, traditional network intrusion detection systems (IDS) inspect packets and IP addresses without browser context—making it difficult to tell *which* website initiated a suspicious connection or to enforce clean domain-level blocking.
+### Problem
 
-SafeBrowse connects three decoupled runtime processes:
+Static browser blocklists cannot detect novel or behavioral network threats until a domain is publicly listed. Traditional network intrusion detection systems (IDS) inspect raw packets and IP addresses without browser context—making it hard to know *which* website initiated a flow or to block malicious domains cleanly at the tab level.
 
-1. **Chrome Extension (`final_tskark_extension/`)** — Enforces static threat-feed, URL-shortener, and ad/tracker blocking via `declarativeNetRequest`; observes `main_frame` and `xmlhttprequest` responses to map `parent` domains to server IPs; controls packet capture; and polls the ML backend to dynamically block flagged domains and IPs.
-2. **Tshark Capture Service (`tshark_service.py`)** — A lightweight Flask control server (`127.0.0.1:5000`) that starts/stops `tshark` in a loop writing rolling 60-second `.pcap` files into `flow_captures/`.
-3. **AI/ML Pipeline & API Server (`ai_whole_pipeline.py`)** — A multi-threaded Flask service (`127.0.0.1:5001`) that watches for completed `.pcap` files, extracts **31 statistical flow features** via **NFStream**, classifies flows with an **XGBoost** `XGBClassifier`, resolves destination IPs to parent domains, persists decisions to CSV, stages pseudo-labeled data for retraining, and hot-reloads updated model files without restarting the server.
+### Solution
 
-An optional fourth script, **`bridge_sender.py`**, polls the local API every 2 seconds and forwards parent-domain verdicts to a configurable remote ingestion endpoint.
+SiftWire connects four modular components:
 
----
+1. **Chrome Extension (`final_tskark_extension/`)** — Enforces static phishing/malware feeds, URL-shortener rules, and ad/tracker rules; observes `main_frame` and `xmlhttprequest` responses to map **parent domains** to server IPs; controls packet capture; syncs ML-flagged blocklists dynamically; and provides a light SaaS warning/bypass page.
+
+2. **Tshark Capture Service (`tshark_service.py`)** — Local Flask API (`127.0.0.1:5000`) wrapping `tshark` to write rolling 60-second `.pcap` files into `flow_captures/`.
+
+3. **AI Pipeline & API Server (`ai_whole_pipeline.py`)** — Multi-threaded Flask service (`127.0.0.1:5001`) that watches completed `.pcap` files, extracts **31 flow features** via **NFStream**, classifies flows with **XGBoost**, attributes IPs to parent domains, persists verdicts to CSV, stages pseudo-labeled data for autonomous retraining, and hot-reloads updated model files.
+
+4. **Cloud Dashboard & Ingestion API (`dashboard/`)** — Self-hosted Flask + PostgreSQL (with automatic local SQLite fallback) web dashboard featuring `X-API-Key` protection, live search/status filtering, verdict distribution bar, manual entry modal, CSV export, and 10-second auto-refresh. Connected via **`bridge_sender.py`**.
 
 ## 2. Key Features
 
-| Feature | Implementation Details |
-| :--- | :--- |
-| **Hybrid Static + ML Browser Blocking** | `final_tskark_extension/background.js` loads up to 1,800 deduplicated URLs from 5 public phishing/malware feeds (rules `1–1800`), 5 redirect/shortener rules (`2001–2026`), and 5 ad/tracker rules (`3001–3013`). ML-detected domains and IPs sync dynamically using rule IDs `>= 10000` (capped at 15,000 rules). |
-| **Temporary Domain Bypass** | `blocked.js` sends `{ type: "bypass", url }` to `background.js`, which stores the host in `bypassedHosts` (`chrome.storage.local`) and excludes it from `applyTsharkBlockingRules()`. |
-| **Parent-Domain Context Attribution** | `chrome.webRequest.onResponseStarted` captures `main_frame` and `xmlhttprequest` destination IPs and POSTs `{ parent, source, timestamp }` to `/parent`. `ai_whole_pipeline.py` also resolves hostnames via `socket.gethostbyname_ex` and persists mappings as `parent/<domain>.json`. |
-| **Automated Rolling Packet Capture** | `tshark_service.py` auto-detects `tshark` (`config.TSHARK_EXE`) and records rolling `.pcap` files (default `60s`) controlled via `/start_capture`, `/stop_capture`, and `/status`. |
-| **NFStream 31-Feature Extraction** | `run_nfstream()` uses `nfstream.NFStreamer(source=pcap_file, statistical_analysis=True)` to extract 31 bidirectional/directional flow features mapped to CICFlowMeter-compatible column names, with optional `SAFEBROWSE_SCALE_MS_TO_US` conversion. |
-| **XGBoost Flow Classification & Training** | `ai_whole_pipeline.py` runs `model.predict(X)` on sanitized `float32` features (`1` → `Attack` in `alerts.csv`, `0` → `Benign` in `safe.csv`). `model_training/retrain_model.py` supports both CICIDS2017 training (`--data-dir`) and synthetic smoke-test bootstrapping (`--bootstrap`). |
-| **Hot-Reloading Model Thread** | `ModelReloader` daemon thread checks `os.path.getmtime(MODEL_PATH)` every `SAFEBROWSE_RELOAD_INTERVAL` seconds (default `60s`) and swaps the in-memory model without restarting Flask. |
-| **Autonomous Retraining Scheduler** | `Scheduler` daemon thread checks `training_data/staging/*.csv` every `SAFEBROWSE_RETRAIN_INTERVAL` seconds (default `120s`), merges staged CSVs into a timestamped batch folder, and invokes `model_training/retrain_model.py`. |
-| **Portable Environment Configuration** | `config.py` includes a stdlib `.env` loader with relative defaults rooted at the repository directory—no hardcoded machine-specific paths required. |
-| **Optional Token Auth & CORS Control** | Set `SAFEBROWSE_API_TOKEN` to require `X-API-Token` on `POST /clear` and `POST /block_manual`, and configure `SAFEBROWSE_ALLOWED_ORIGINS` for CORS. |
+| Feature | Implementation Details | 
+| ----- | ----- | 
+| **Hybrid Static + ML Blocking** | `background.js` syncs up to 1,800 deduplicated URLs from 5 public feeds (rules `1–1800`), 5 shortener/redirect rules (`2001–2026`), and 5 ad/tracker rules (`3001–3013`). ML-flagged domains/IPs use dynamic rule IDs `>= 10000` (capped at 15,000). | 
+| **Parent-Domain Attribution** | `chrome.webRequest.onResponseStarted` POSTs `{ parent, source: ip, timestamp }` to `/parent`. The backend expands DNS aliases via `socket.gethostbyname_ex` and persists `parent/<domain>.json`. | 
+| **Working Temporary Bypass** | `blocked.js` sends `{ type: "bypass", url }` to `background.js`, which stores bypassed hosts in `bypassedHosts` (`chrome.storage.local`) and excludes them from `applyTsharkBlockingRules()`. | 
+| **Windows-Safe NFStream Pipeline** | `ai_whole_pipeline.py` loads XGBoost lazily inside `if __name__ == "__main__":` (`load_initial_model()`), preventing Windows `multiprocessing` workers spawned by `NFStreamer` from reloading the model 7× per `.pcap`. | 
+| **Duplicate-Safe CICIDS2017 Training** | `model_training/retrain_model.py` strips whitespace, deduplicates colliding columns (e.g., `Fwd Header Length`), keeps only the 31 model features + `Label`, balances classes up to `--max-per-class`, and supports both `--data-dir` and `--bootstrap`. | 
+| **Autonomous Retraining & Hot Reload** | `Scheduler` daemon thread checks `training_data/staging/` every `120s`, merges staged pseudo-labeled CSVs, and runs `model_training/retrain_model.py`. `ModelReloader` watches model `mtime` every `60s` and swaps the in-memory model cleanly. | 
+| **Authenticated Cloud Dashboard** | `dashboard/app.py` supports PostgreSQL via `psycopg` when `DATABASE_URL` is set (Neon / Supabase) and falls back to SQLite (`siftwire.db`). Write/delete routes enforce `X-API-Key` when `DASHBOARD_API_KEY` is configured. | 
+| **One-Command Local Launcher** | `start_siftwire.ps1` launches `tshark_service.py`, `ai_whole_pipeline.py`, and `bridge_sender.py` in separate titled PowerShell windows via `uv run python` (supports `-NoBridge`). | 
+| **Portable `uv` + `.env` Config** | `pyproject.toml` + `.python-version` (`3.11`) configure `uv` with `package = false`. `config.py` includes a stdlib `.env` loader with repo-relative defaults and auto-detects `tshark` on `PATH`. | 
 
----
+## 3. Technical Architecture
 
-## 3. Application Preview & Assets
+### 3.1 Hybrid Edge + Cloud System Architecture
 
-This repository does not currently contain UI screenshots or demo recordings. The only checked-in visual asset is the extension icon:
-
-| Asset | Path | Description |
-| :--- | :--- | :--- |
-| Extension Icon | `final_tskark_extension/icon.png` | 128×128 toolbar and manifest icon for **Tshark SafeBrowse Shield**. |
-
-**Recommended screenshots to capture:**
-1. Extension popup (`popup.html`) showing **Protection Active** toggle and capture **Idle** vs. **Capturing & Analyzing...** states.
-2. Blocked warning page (`blocked.html`) triggered by a manual block test.
-3. Terminal output of `tshark_service.py` (`:5000`), `ai_whole_pipeline.py` (`:5001`), and `bridge_sender.py`.
-4. Chrome `chrome://extensions/` panel showing **Tshark SafeBrowse Shield** loaded in Developer Mode.
-
----
-
-## 4. Technical Architecture
-
-### 4.1 System Architecture
-
-```mermaid
+```
 flowchart TB
-    subgraph Browser["Google Chrome (Manifest V3)"]
-        EXT_BG["background.js\n(Service Worker)"]
-        EXT_UI["popup.html / popup.js\n(Control UI)"]
-        EXT_BLK["blocked.html / blocked.js\n(Warning & Bypass Page)"]
-        DNR["declarativeNetRequest\nRules 1-3013 (Feeds/Ads)\nRules 10000+ (ML Blocklist)"]
-        WEBREQ["webRequest.onResponseStarted\n(main_frame / xmlhttprequest)"]
+    subgraph Edge["Local Machine (Edge — Free, Private, Low Latency)"]
+        subgraph Browser["Google Chrome (Manifest V3 — SiftWire)"]
+            EXT_UI["popup.html / popup.js\n(Light SaaS Control UI)"]
+            EXT_BG["background.js\n(Service Worker)"]
+            EXT_BLK["blocked.html / blocked.js\n(Warning & Bypass)"]
+            DNR["declarativeNetRequest\nRules 1-3013 | 10000+"]
+            WEBREQ["webRequest.onResponseStarted"]
+        end
+
+        subgraph Capture["tshark_service.py (:5000)"]
+            TS_API["Flask Control API\n/start_capture /stop_capture /status"]
+            TS_BIN["tshark (60s rolling .pcap)"]
+        end
+
+        subgraph Engine["ai_whole_pipeline.py (:5001)"]
+            FL_API["Flask REST API"]
+            WATCH["watcher_loop() (6s poll)"]
+            NFS["NFStreamer (31 features)"]
+            XGB["XGBClassifier\n(loaded once in main process)"]
+            RELOAD["ModelReloader (60s poll)"]
+            SCHED["Scheduler (120s poll)"]
+        end
+
+        subgraph LocalStore["Local Filesystem"]
+            PCAPS["flow_captures/*.pcap\n& processed/"]
+            PARENTS["parent/*.json"]
+            CSVS["alerts.csv & safe.csv"]
+            MODELS["models/active/ & versions/"]
+            RETRAIN["model_training/retrain_model.py"]
+        end
+
+        BRIDGE["bridge_sender.py\n(2s poll, X-API-Key, 30s timeout)"]
     end
 
-    subgraph CaptureSvc["tshark_service.py (:5000)"]
-        TS_API["Flask Control API\n/start_capture /stop_capture /status"]
-        TS_PROC["tshark\n(rolling .pcap)"]
+    subgraph Cloud["Cloud (Self-Hosted Free Tier)"]
+        DASH["SiftWire Dashboard\ndashboard/app.py (Flask + Gunicorn)"]
+        UI["templates/index.html\n(Crisp Light SaaS UI)"]
+        DB[("PostgreSQL (Neon / Supabase)\nor local SQLite fallback")]
     end
 
-    subgraph Pipeline["ai_whole_pipeline.py (:5001)"]
-        FL_API["Flask REST API\n(Daemon Thread)"]
-        WATCH["watcher_loop()\n(Main Thread, 6s poll)"]
-        NFS["NFStreamer\n(31 flow features)"]
-        XGB["XGBClassifier\n(In-Memory Model)"]
-        RELOAD["ModelReloader\n(Daemon Thread, 60s poll)"]
-        SCHED["Scheduler\n(Daemon Thread, 120s poll)"]
-    end
-
-    subgraph Storage["Local Filesystem (via config.py)"]
-        PCAPS["flow_captures/*.pcap\n& processed/"]
-        PARENTS["parent/*.json\n(Domain -> IP list)"]
-        CSVS["alerts.csv & safe.csv"]
-        STAGING["training_data/staging/\n& timestamped batches"]
-        MODEL_FILE["models/active/\nmodel_nfstream_features.json"]
-        RETRAIN["model_training/retrain_model.py"]
-    end
-
-    subgraph Optional["Optional Bridge"]
-        BRIDGE["bridge_sender.py\n(2s poll)"]
-        CLOUD["Configured Remote\n/api/ingest/unsafe-url"]
-    end
-
-    EXT_UI -- "chrome.runtime.sendMessage" --> EXT_BG
+    EXT_UI --> EXT_BG
     EXT_BG -- "POST /start_capture, /stop_capture" --> TS_API
-    TS_API --> TS_PROC
-    TS_PROC -- "writes .pcap" --> PCAPS
-
+    TS_API --> TS_BIN
+    TS_BIN -- "writes .pcap" --> PCAPS
     WEBREQ -- "POST /parent" --> FL_API
-    FL_API -- "read/write" --> PARENTS
+    FL_API --> PARENTS
     EXT_BG -- "GET /unsafe_urls, /safe_urls,\n/unsafe_ips, /safe_ips" --> FL_API
     EXT_BG --> DNR
-    DNR -- "redirect main_frame/sub_frame" --> EXT_BLK
+    DNR --> EXT_BLK
 
-    WATCH -- "is_file_ready() & read" --> PCAPS
+    WATCH --> PCAPS
     WATCH --> NFS
-    NFS -- "merged_output.csv" --> XGB
-    XGB -- "correlate IP -> domain" --> PARENTS
-    XGB -- "append Attack/Benign" --> CSVS
-    XGB -- "save .labeled.csv" --> STAGING
-
-    RELOAD -- "watch mtime" --> MODEL_FILE
+    NFS --> XGB
+    XGB --> PARENTS
+    XGB --> CSVS
+    RELOAD -- "watch mtime" --> MODELS
     RELOAD -. "hot-swap" .-> XGB
-    SCHED -- "merge CSVs & subprocess.run" --> RETRAIN
-    RETRAIN -. "writes updated model" .-> MODEL_FILE
+    SCHED -- "subprocess.run" --> RETRAIN
+    RETRAIN -. "promote model" .-> MODELS
 
     BRIDGE -- "GET /alerts, /safe_urls" --> FL_API
-    BRIDGE -- "POST JSON payload" --> CLOUD
+    BRIDGE -- "POST /api/ingest/unsafe-url\nPOST /api/ingest/safe-url" --> DASH
+    DASH --> DB
+    DASH --> UI
+
 ```
 
-### 4.2 End-to-End Sequence
+### 3.2 End-to-End Request & Verdict Sequence
 
-```mermaid
+```
 sequenceDiagram
     actor User
-    participant Popup as Extension Popup
-    participant BG as background.js
+    participant Ext as SiftWire Extension
     participant TS as tshark_service.py (:5000)
-    participant FS as flow_captures/
     participant AI as ai_whole_pipeline.py (:5001)
-    participant DNR as Chrome DNR
+    participant BR as bridge_sender.py
+    participant Cloud as SiftWire Cloud Dashboard
 
-    User->>Popup: Click "Start Capture"
-    Popup->>BG: sendMessage({ cmd: "start_capture" })
-    BG->>TS: POST /start_capture
+    User->>Ext: Click "Start Capture"
+    Ext->>TS: POST /start_capture
     TS->>TS: Spawn tshark (-a duration:60)
-    TS-->>BG: 200 OK { message: "Started capturing" }
-    BG->>BG: startPolling()
+    TS-->>Ext: 200 OK
 
-    User->>BG: Browse websites
-    BG->>AI: POST /parent { parent, source: ip }
-    AI->>AI: Resolve DNS & save parent/<domain>.json
+    User->>Ext: Browse websites
+    Ext->>AI: POST /parent { parent, source: ip }
+    AI->>AI: Save parent/<domain>.json
 
-    TS-->>FS: Finish writing capture_<ts>.pcap
-    AI->>AI: Extract 31 NFStream features -> XGBClassifier.predict(X)
-    AI->>AI: Correlate dst_ip -> parent domain via parent/*.json
-    AI->>AI: Append to alerts.csv or safe.csv & move pcap to processed/
+    TS-->>AI: Completed capture_<ts>.pcap
+    AI->>AI: NFStreamer (31 features) -> XGBClassifier.predict(X)
+    AI->>AI: Correlate dst_ip -> parent domain -> alerts.csv / safe.csv
 
-    BG->>AI: Poll /unsafe_urls, /safe_urls, /unsafe_ips, /safe_ips
-    AI-->>BG: JSON lists
-    BG->>DNR: updateDynamicRules(remove >=10000, add non-bypassed ||host^)
+    Ext->>AI: Poll /unsafe_urls, /unsafe_ips
+    AI-->>Ext: JSON lists
+    Ext->>Ext: Update DNR rules (excluding bypassedHosts)
+
+    BR->>AI: Poll /alerts & /safe_urls (2s)
+    BR->>Cloud: POST /api/ingest/unsafe-url or /safe-url (X-API-Key)
+    Cloud-->>BR: 201 Created { status: "stored" }
+
 ```
 
----
+### 3.3 Why Capture & ML Stay Local
 
-## 5. How It Works Under the Hood
+* **`tshark_service.py` must stay local:** a cloud server cannot sniff raw packets from your laptop's Wi-Fi adapter (Npcap).
 
-### 5.1 NFStream 31-Feature Mapping
+* **`ai_whole_pipeline.py` stays local for cost & privacy:** `pandas` + `xgboost` + `nfstream` + `scikit-learn` retraining exceeds free-tier `256–512 MB` RAM limits, and running locally keeps raw `.pcap` traffic metadata off third-party servers.
 
-`run_nfstream()` in `ai_whole_pipeline.py` runs `NFStreamer(source=pcap_file, statistical_analysis=True)` and maps columns to the 31 features expected by `XGBClassifier` (`NFSTREAM_FEATURE_COLUMNS`):
+* **`dashboard/` runs in the cloud:** lightweight Flask + `gunicorn` + external free PostgreSQL stores only domain-level JSON verdicts with minimal RAM and durable history.
 
-| Category | Model Feature Name | NFStream Source Expression |
-| :--- | :--- | :--- |
-| Duration | `Flow Duration` | `bidirectional_duration_ms * time_scale` |
-| Packet Counts | `Total Fwd Packets` / `Total Backward Packets` | `src2dst_packets` / `dst2src_packets` |
-| Byte Counts | `Total Length of Fwd Packets` / `Total Length of Bwd Packets` | `src2dst_bytes` / `dst2src_bytes` |
-| Fwd Packet Size | `Fwd Packet Length Mean` / `Max` / `Min` | `src2dst_mean_ps` / `src2dst_max_ps` / `src2dst_min_ps` |
-| Bwd Packet Size | `Bwd Packet Length Mean` / `Max` / `Min` | `dst2src_mean_ps` / `dst2src_max_ps` / `dst2src_min_ps` |
-| Flow Rates | `Flow Bytes/s` / `Flow Packets/s` | Totals divided by `max(duration_ms / 1000, 0.001)` |
-| Flow IAT | `Flow IAT Mean` / `Max` / `Min` | `bidirectional_{mean,max,min}_piat_ms * time_scale` |
-| Directional IAT | `Fwd IAT Mean` / `Bwd IAT Mean` | `{src2dst,dst2src}_mean_piat_ms * time_scale` |
-| TCP Flags | `FIN`, `SYN`, `RST`, `PSH`, `ACK`, `URG Flag Count` | `bidirectional_{flag}_packets` |
-| Averages | `Average Packet Size` | `total_bytes / max(total_packets, 1)` |
-| Bulk Approximations | `Fwd Avg Bytes/Bulk` / `Bwd Avg Bytes/Bulk` | `src2dst_bytes / max(src2dst_packets, 1)` (and `dst2src`) |
-| Subflow Proxies | `Subflow Fwd/Bwd Packets` & `Bytes` | Same as `src2dst_*` / `dst2src_*` totals |
+## 4. How It Works Under the Hood
 
-`time_scale` is `1.0` by default or `1000.0` when `SAFEBROWSE_SCALE_MS_TO_US=true` (for models trained on CICIDS2017 microsecond units).
+### 4.1 NFStream 31-Feature Mapping
 
-### 5.2 Training & Retraining (`model_training/retrain_model.py`)
+`run_nfstream()` runs `NFStreamer(source=pcap_file, statistical_analysis=True)` and maps columns to the exact 31 features used by `XGBClassifier` (`NFSTREAM_FEATURE_COLUMNS`):
 
-- **Real training:** `uv run python model_training/retrain_model.py --data-dir ./CICIDS2017` loads historical labeled CSVs and any staged pseudo-labeled CSVs in `training_data/staging/` or `training_data/*/merged_training.csv`, balances up to `--max-per-class` rows (default `200000`), trains a binary `XGBClassifier` (`n_estimators=200`, `max_depth=8`, `learning_rate=0.1`, `subsample=0.8`), writes versioned weights + `.metrics.json` to `models/versions/`, and promotes them to `models/active/`.
-- **Synthetic bootstrap (smoke test only):** `uv run python model_training/retrain_model.py --bootstrap` generates a 1,000-row synthetic dataset (500 benign / 500 attack) and saves a valid model flagged with `"synthetic_bootstrap": true` in its metrics JSON. Never use a bootstrap model for real threat detection.
+| Category | Model Feature Name | NFStream Source Expression | 
+| ----- | ----- | ----- | 
+| Duration | `Flow Duration` | `bidirectional_duration_ms * time_scale` | 
+| Packet Counts | `Total Fwd Packets` / `Total Backward Packets` | `src2dst_packets` / `dst2src_packets` | 
+| Byte Counts | `Total Length of Fwd Packets` / `Total Length of Bwd Packets` | `src2dst_bytes` / `dst2src_bytes` | 
+| Fwd Packet Size | `Fwd Packet Length Mean` / `Max` / `Min` | `src2dst_{mean,max,min}_ps` | 
+| Bwd Packet Size | `Bwd Packet Length Mean` / `Max` / `Min` | `dst2src_{mean,max,min}_ps` | 
+| Flow Rates | `Flow Bytes/s` / `Flow Packets/s` | Totals divided by `max(duration_ms / 1000, 0.001)` | 
+| Flow IAT | `Flow IAT Mean` / `Max` / `Min` | `bidirectional_{mean,max,min}_piat_ms * time_scale` | 
+| Directional IAT | `Fwd IAT Mean` / `Bwd IAT Mean` | `{src2dst,dst2src}_mean_piat_ms * time_scale` | 
+| TCP Flags | `FIN`, `SYN`, `RST`, `PSH`, `ACK`, `URG Flag Count` | `bidirectional_{flag}_packets` | 
+| Averages | `Average Packet Size` | `total_bytes / max(total_packets, 1)` | 
+| Bulk Approximations | `Fwd Avg Bytes/Bulk` / `Bwd Avg Bytes/Bulk` | `src2dst_bytes / max(src2dst_packets, 1)` (and `dst2src`) | 
+| Subflow Proxies | `Subflow Fwd/Bwd Packets` & `Bytes` | Same as `src2dst_*` / `dst2src_*` totals | 
 
-### 5.3 Checked-In Evaluation Artifacts
+`time_scale` is `1.0` by default, or `1000.0` when `SAFEBROWSE_SCALE_MS_TO_US=true` (for models trained on CICIDS2017 microsecond units).
 
-| Artifact | Scope / Dataset | Features | Accuracy | Notes |
-| :--- | :--- | :---: | :---: | :--- |
-| `comparison_results.json` (`model_a`) | CICIDS2017 (all 8 CSVs, multi-class) | 78 | `99.90%` | `132.3s` train time |
-| `comparison_results.json` (`model_b`) | CICIDS2017 (same split) | 31 | `98.58%` | `84.2s` train time (`-1.32%` diff) |
-| `models/versions/model_nfstream_features_20260827_124342.metrics.json` | CICIDS2017 (Fri PortScan, Thu Infiltration, Fri DDoS) | 31 | `99.45%` | Weights placeholder is 0 bytes until retrained |
-| `models/active/model_nfstream_features.metrics.json` (`20260827_124733`) | CICIDS2017 (Mon, Tue, Wed) | 31 | `96.53%` | Active weights file must be generated via `retrain_model.py` |
+### 4.2 Training & Retraining (`model_training/retrain_model.py`)
 
-### 5.4 Chrome Extension Rule ID Partitioning
+* **Real training:** `uv run python model_training/retrain_model.py --data-dir ./CICIDS2017` deduplicates columns, selects the 31 features + `Label`, balances up to `--max-per-class` rows (default `200000`), trains a binary `XGBClassifier` (`n_estimators=200`, `max_depth=8`, `learning_rate=0.1`, `subsample=0.8`), writes versioned weights + `.metrics.json` to `models/versions/`, and promotes them to `models/active/`.
 
-| Rule ID Range | Source | Action |
-| :--- | :--- | :--- |
-| `1 – 1800` | 5 public phishing/malware feeds | Redirect → `/blocked.html` (`main_frame`) |
-| `2001 – 2026` | 5 hardcoded URL-shortener / redirect rules | Redirect → `/blocked.html` (`main_frame`) |
-| `3001 – 3013` | 5 hardcoded ad/tracker rules | Block |
-| `10000 – 24999` | Live ML backend (`unsafe_urls` + `unsafe_ips`, minus `bypassedHosts`) | Redirect → `/blocked.html` (`main_frame`, `sub_frame`) |
+* **Smoke-test bootstrap:** `--bootstrap` trains on a 1,000-row synthetic dataset (500/500) tagged `"synthetic_bootstrap": true`. Never run `--bootstrap` after real training unless you intend to overwrite the active model temporarily.
 
----
+### 4.3 Dual-Database Cloud Dashboard (`dashboard/app.py`)
 
-## 6. API Reference
+* When `DATABASE_URL` starts with `postgresql://` (or `postgres://`, automatically normalized), all queries run against PostgreSQL via `psycopg`.
 
-### 6.1 AI Pipeline API (`ai_whole_pipeline.py` — `http://127.0.0.1:5001`)
+* When `DATABASE_URL` is unset, it creates and uses local SQLite (`dashboard/siftwire.db`).
 
-| Method | Endpoint | Purpose | Auth (when `SAFEBROWSE_API_TOKEN` is set) |
-| :---: | :--- | :--- | :---: |
-| `GET` | `/alerts` | Return `{ "blocked_parents": [...], "blocked_ips": [...] }` | None |
-| `GET` | `/safe_flows` | Return `{ "safe_parents": [...], "safe_ips": [...] }` (excluding blocked) | None |
-| `GET` | `/safe_urls` | Alias returning `{ "safe_urls": [...] }` | None |
-| `GET` | `/unsafe_urls` | Alias returning `{ "unsafe_urls": [...] }` | None |
-| `GET` | `/unsafe_ips` | Return `{ "unsafe_ips": [...] }` | None |
-| `GET` | `/safe_ips` | Return `{ "safe_ips": [...] }` (excluding blocked) | None |
-| `GET` | `/parent_mappings` | Dump all `parent/*.json` mappings | None |
-| `POST` | `/parent` | Register `{ "parent": "example.com", "source": "1.2.3.4" }` or `"sources": [...]` | None |
-| `POST` | `/block_manual` | Manually block `{ "ip": "..." }` and/or `{ "domain": "..." }` | `X-API-Token` |
-| `GET` | `/status` | Return folder paths, counts, and `model_last_updated` | None |
-| `POST` | `/clear` | Clear in-memory sets and delete `alerts.csv` & `safe.csv` | `X-API-Token` |
-| `GET` | `/last_nfstream_log` (alias `/last_cicflow_log`) | Return `{ "stdout": "<last_nfstream.log>", "stderr": "" }` | None |
+* Schema table `events`: `id`, `url`, `domain`, `risk_score`, `risk_level`, `category`, `source`, `detected_at`, `created_at` (indexed on `domain` and `risk_level`).
 
-### 6.2 Tshark Capture API (`tshark_service.py` — `http://127.0.0.1:5000`)
+## 5. API Reference
 
-| Method | Endpoint | Purpose | Response Shape |
-| :---: | :--- | :--- | :--- |
-| `POST` | `/start_capture` | Start looping rolling `tshark` captures | `{ "message": "Started capturing" }` |
-| `POST` | `/stop_capture` | Stop loop and terminate `tshark` | `{ "message": "Stopped capturing" }` |
-| `GET` | `/status` | Return capture state, interface, output dir, executable, duration | `{ "running": bool, "iface": "...", "folder": "...", "tshark": "...", "duration_seconds": N }` |
+### 5.1 Local Capture API (`tshark_service.py` — `http://127.0.0.1:5000`)
 
----
+| Method | Endpoint | Purpose | 
+| ----- | ----- | ----- | 
+| `POST` | `/start_capture` | Start looping rolling `tshark` `.pcap` captures | 
+| `POST` | `/stop_capture` | Stop loop and terminate active `tshark` process | 
+| `GET` | `/status` | Return `{ running, iface, folder, tshark, duration_seconds }` | 
 
-## 7. Technology Stack
+### 5.2 Local AI Pipeline API (`ai_whole_pipeline.py` — `http://127.0.0.1:5001`)
 
-| Layer | Technology | Role |
-| :--- | :--- | :--- |
-| **Browser Extension** | Chrome Manifest V3, Vanilla JS, HTML/CSS | Static/dynamic DNR blocking, parent-domain attribution, capture UI |
-| **Backend & APIs** | Python 3.10/3.11+, Flask, `flask-cors` | REST APIs (`:5000`, `:5001`), multi-threaded orchestration |
-| **Packet Capture & Flow Extraction** | Wireshark / `tshark`, NFStream | Rolling `.pcap` capture and 31-feature flow extraction |
-| **ML & Data Processing** | XGBoost, pandas, NumPy, joblib, scikit-learn | Inference, evaluation, and training/retraining |
-| **Configuration** | `config.py` + `.env.example` | Portable stdlib `.env` loading |
-| **Testing** | Python `unittest` (`tests/test_core.py`) | Offline checks for config, syntax, manifest, normalization, and CLI parser |
+| Method | Endpoint | Purpose | Auth (if `SAFEBROWSE_API_TOKEN` set) | 
+| ----- | ----- | ----- | ----- | 
+| `GET` | `/alerts` | List `{ blocked_parents, blocked_ips }` | None | 
+| `GET` | `/safe_flows` | List `{ safe_parents, safe_ips }` (excluding blocked) | None | 
+| `GET` | `/unsafe_urls` / `/safe_urls` | Domain-only aliases | None | 
+| `GET` | `/unsafe_ips` / `/safe_ips` | IP-only aliases | None | 
+| `GET` | `/parent_mappings` | Dump all `parent/*.json` mappings | None | 
+| `POST` | `/parent` | Register `{ parent, source }` or `{ parent, sources: [...] }` | None | 
+| `POST` | `/block_manual` | Manually block `{ ip }` and/or `{ domain }` | `X-API-Token` | 
+| `GET` | `/status` | Folder paths, counts, and `model_last_updated` | None | 
+| `POST` | `/clear` | Clear in-memory sets and delete `alerts.csv` & `safe.csv` | `X-API-Token` | 
+| `GET` | `/last_nfstream_log` (alias `/last_cicflow_log`) | Return `{ stdout: "<last_nfstream.log>", stderr: "" }` | None | 
 
----
+### 5.3 Cloud Dashboard API (`dashboard/app.py`)
 
-## 8. Repository Structure
+| Method | Endpoint | Purpose | Auth (if `DASHBOARD_API_KEY` set) | 
+| ----- | ----- | ----- | ----- | 
+| `GET` | `/health` | Returns `{ "status": "ok", "database": "postgres" | "sqlite" }` | None | 
+| `GET` | `/` | Renders crisp light SaaS **SiftWire** dashboard | None | 
+| `POST` | `/api/ingest/unsafe-url` | Store unsafe verdict (`201 Created`) | `X-API-Key` | 
+| `POST` | `/api/ingest/safe-url` | Store safe verdict (`201 Created`) | `X-API-Key` | 
+| `GET` | `/api/events?status=all|unsafe|safe&q=&limit=150` | Filtered verdicts + summary KPIs | None | 
+| `DELETE` | `/api/events/<id>` | Delete a verdict record | `X-API-Key` | 
+| `GET` | `/api/export.csv` | Download all events as `siftwire_events.csv` | None | 
 
-```text
-SafeBrowse/
-├── config.py                       # Portable env-based configuration loader (reads .env if present)
-├── .env.example                    # Environment variable template
-├── pyproject.toml                  # uv project configuration & dependencies
+## 6. Technology Stack
+
+| Layer | Technology | Role | 
+| ----- | ----- | ----- | 
+| **Browser Extension** | Chrome Manifest V3, Vanilla JS, HTML/CSS | Static/dynamic DNR rules, tab-to-IP attribution, light SaaS popup & warning UI | 
+| **Local Backend** | Python `3.11` (`>=3.10,<3.12`), Flask, `flask-cors`, `uv` | Capture control (`:5000`), ML inference & REST API (`:5001`) | 
+| **Packet & Flow Engine** | Wireshark / `tshark`, Npcap (Windows), NFStream | Rolling `.pcap` capture & 31-feature extraction | 
+| **ML & Data** | XGBoost, pandas, NumPy, joblib, scikit-learn | Flow classification, CICIDS2017 training & retraining | 
+| **Cloud Dashboard** | Flask, Gunicorn, `psycopg[binary]`, PostgreSQL / SQLite | Persistent verdict storage, SaaS dashboard UI, CSV export | 
+| **Testing** | Python `unittest` (`tests/test_core.py`) | Offline unit checks for config, syntax, manifest, normalization, CLI | 
+
+## 7. Repository Structure
+
+```
+SiftWire/
+├── pyproject.toml                  # uv project config (package = false, Python >=3.10,<3.12)
 ├── .python-version                 # Pins Python 3.11 for uv
 ├── requirements.txt                # Pip-compatible dependency list
-├── ai_whole_pipeline.py            # Main Flask API (:5001), PCAP watcher, NFStream mapper, XGBoost inference
-├── tshark_service.py               # Flask capture control API (:5000) wrapping tshark
-├── bridge_sender.py                # Optional 2s poller forwarding parent verdicts to a remote API
-├── list_model_versions.py          # CLI reader for models/active and models/versions metadata
+├── render.yaml                     # Render Blueprint config (name: siftwire-dashboard)
+├── .env.example                    # Environment variable template
+├── config.py                       # Portable stdlib .env loader & auto tshark detection
+├── start_siftwire.ps1              # One-command Windows launcher (-NoBridge supported)
+├── ai_whole_pipeline.py            # Main API (:5001), PCAP watcher, NFStream, XGBoost, reloader, scheduler
+├── tshark_service.py               # Capture control API (:5000) wrapping tshark
+├── bridge_sender.py                # Authenticated verdict forwarder (X-API-Key, 30s timeout)
+├── list_model_versions.py          # CLI reader for active & versioned model metadata
 ├── retrain_model.py                # Top-level wrapper invoking model_training/retrain_model.py
 ├── model_training/
-│   └── retrain_model.py            # XGBoost training/retraining script (--data-dir / --bootstrap)
-├── tests/
-│   └── test_core.py                # Standard-library unittest suite
-├── final_tskark_extension/         # Chrome Manifest V3 extension ("Tshark SafeBrowse Shield" v1.0.0)
+│   └── retrain_model.py            # Duplicate-safe XGBoost trainer (--data-dir / --bootstrap)
+├── dashboard/
+│   ├── app.py                      # Dual Postgres/SQLite Flask API & dashboard server
+│   ├── requirements.txt            # Minimal cloud deps (flask, gunicorn, psycopg[binary])
+│   └── templates/
+│       └── index.html              # Crisp light SaaS SiftWire dashboard UI
+├── final_tskark_extension/         # Manifest V3 Chrome extension ("SiftWire" v1.0.0)
 │   ├── manifest.json
 │   ├── background.js
 │   ├── popup.html / popup.js
 │   ├── blocked.html / blocked.js
 │   ├── rules.json
 │   └── icon.png
-├── models/
-│   ├── active/
-│   │   └── model_nfstream_features.metrics.json
-│   └── versions/
-│       ├── model_nfstream_features_20260827_124342.metrics.json
-│       └── model_nfstream_features_20260827_124733.metrics.json
+├── tests/
+│   └── test_core.py                # Standard-library unittest suite
+├── models/                         # Active & versioned XGBoost weights + .metrics.json
 ├── parent/                         # Per-domain JSON mappings (domain -> IP list)
-├── alerts.csv                      # Persisted Attack / ManualBlock rows
-├── safe.csv                        # Persisted Benign flow rows
-├── comparison_results.json         # CICIDS2017 benchmark: 78-feature vs 31-feature XGBoost
-├── docs/                           # Setup guide, run notes, legacy README
-└── archive/                        # Legacy notebooks, debug logs, and experiment scripts
+├── alerts.csv / safe.csv           # Local verdict history CSVs
+└── docs/                           # Setup guide & run notes
+
 ```
 
----
-
-## 9. Setup and Installation
+## 8. Local Setup with `uv`
 
 ### Prerequisites
 
-- **Python 3.10 or 3.11** recommended
-- **Wireshark with Tshark** (on Windows, install with Npcap; on Linux/macOS, ensure `tshark` is on `PATH`)
-- **Google Chrome** for the unpacked extension
+* **`uv`** installed (`https://docs.astral.sh/uv/`) — automatically manages Python **3.11** and `.venv/` without manual activation
 
-### 9.1 Install Dependencies with `uv` & Configure `.env`
+* **Wireshark with Tshark** (+ Npcap on Windows)
 
-```powershell
-uv sync                  # Installs Python 3.11 & dependencies, generates uv.lock
-copy .env.example .env   # On Linux/macOS: cp .env.example .env
+* **Google Chrome**
+
+### Install & Configure
+
+```
+uv sync
+copy .env.example .env
+
 ```
 
-*(Using `uv add <pkg>` works directly because `pyproject.toml` is configured.)*
+Edit `.env` if needed (check interface names with `tshark -D` for `TSHARK_IFACE`).
 
-Edit `.env` if you need to change `TSHARK_IFACE` (check interfaces with `tshark -D`), `SAFEBROWSE_SCALE_MS_TO_US`, or `SAFEBROWSE_API_TOKEN`.
+### Train the Active XGBoost Model
 
-### 9.2 Create or Train the Active XGBoost Model
-
-Choose one option:
-
-```powershell
-# Option A (Recommended): Train on real CICIDS2017 CSV files
+```
+# Recommended: train on real CICIDS2017 CSVs
 uv run python model_training/retrain_model.py --data-dir ./CICIDS2017
 
-# Option B (Smoke testing only): Create a synthetic bootstrap model
+# Smoke test only (synthetic data — do not run after real training)
 uv run python model_training/retrain_model.py --bootstrap
+
 ```
 
-### 9.3 Start the Services
+## 9. Running Locally & End-to-End Smoke Test
 
-```powershell
-# Terminal 1: Tshark capture service (http://127.0.0.1:5000)
-uv run python tshark_service.py
+### Start All Services (One Command)
 
-# Terminal 2: AI pipeline & API (http://127.0.0.1:5001)
-uv run python ai_whole_pipeline.py
+```
+.\start_siftwire.ps1
+
 ```
 
-*(Optional)* Terminal 3 for remote forwarding:
+*(Pass `-NoBridge` to run local-only without forwarding to your cloud dashboard.)*
 
-```powershell
-uv run python bridge_sender.py
+### Load the Chrome Extension
+
+1. Open `chrome://extensions/` → enable **Developer mode**.
+
+2. Click **Load unpacked** → select `final_tskark_extension/`.
+
+3. Click the **SiftWire** icon → **Start Capture**.
+
+### Test a Manual Block End-to-End (PowerShell)
+
+*(Note: in Windows PowerShell, `curl` aliases `Invoke-WebRequest`, so use `Invoke-RestMethod` or `curl.exe`.)*
+
+```
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:5001/block_manual" -ContentType "application/json" -Body '{"domain":"example.com"}'
+
 ```
 
-### 9.4 Load the Chrome Extension
+Expected response:
 
-1. Open `chrome://extensions/` in Google Chrome.
-2. Enable **Developer mode**.
-3. Click **Load unpacked** and select `final_tskark_extension/`.
+```
+blocked_ips_count blocked_parents_count message
+----------------- --------------------- -------
+                0                     3 Blocked Domain: example.com
 
----
+```
 
-## 10. Usage Guide & End-to-End Walkthrough
+Verify `example.com` appears under **Unsafe** on your SiftWire dashboard (`siftwire_bridge` badge, `High`, `0.99`, `Malicious Flow`), then click **Delete** to test authenticated deletion.
 
-1. Verify both services respond:
-   ```powershell
-   curl http://127.0.0.1:5000/status
-   curl http://127.0.0.1:5001/status
+## 10. Deploying the Cloud Dashboard
+
+1. **Push `dashboard/` and `render.yaml` to GitHub** (keep `.env`, `CICIDS2017/`, `flow_captures/`, and `*.pcap` out of Git).
+
+2. **Create a free PostgreSQL database** on [**Neon**](https://www.google.com/search?q=https%3A%2F%2Fneon.tech%2F) (1 GB free, no card) or [**Supabase**](https://www.google.com/search?q=https%3A%2F%2Fsupabase.com%2F) (500 MB free, pauses after 1 week idle) and copy its `postgresql://...` connection string.
+
+3. **Generate an API key:**
+
    ```
-2. Open the extension popup, confirm **Protection Active** is enabled, and click **Start Capture**.
-3. Browse normally so `background.js` registers parent-domain mappings via `POST /parent`.
-4. After the first capture window rotates, `watcher_loop()` extracts 31 NFStream features, runs XGBoost inference, writes rows to `alerts.csv` / `safe.csv`, and moves the `.pcap` to `flow_captures/processed/`.
-5. Verify blocking immediately via manual block:
-   ```powershell
-   curl -X POST http://127.0.0.1:5001/block_manual -H "Content-Type: application/json" -d "{\"domain\":\"example.com\"}"
+   python -c "import secrets; print(secrets.token_urlsafe(24))"
+   
    ```
-6. Click **Stop Capture** when finished.
 
----
+4. **Deploy `dashboard/` as a Web Service** on Render (manual Web Service), [**Pella**](https://www.pella.app/flask-hosting), or [**PythonAnywhere**](https://www.google.com/search?q=https%3A%2F%2Fwww.pythonanywhere.com%2F):
 
-## 11. Testing and Verification
+   * **Root Directory:** `dashboard`
 
-Run the offline unit test suite (requires only Python standard library):
+   * **Build Command:** `pip install -r requirements.txt`
 
-```powershell
+   * **Start Command:** `gunicorn app:app --bind 0.0.0.0:$PORT --workers 2`
+
+   * **Env Vars:** `DATABASE_URL` = your Postgres URL, `DASHBOARD_API_KEY` = your generated key
+
+5. **Verify health:** open `https://<your-app-url>/health` and confirm:
+
+   ```
+   { "status": "ok", "database": "postgres" }
+   
+   ```
+
+6. **Connect local `bridge_sender.py`** in `.env`:
+
+   ```
+   BRIDGE_WEBSITE_BASE_URL=https://<your-app-url>
+   BRIDGE_API_KEY=<same-key-as-DASHBOARD_API_KEY>
+   BRIDGE_SOURCE_LABEL=siftwire_bridge
+   
+   ```
+
+## 11. Testing & Verified Results
+
+### Offline Unit Tests
+
+```
 uv run python -m unittest discover -s tests -v
+
 ```
 
-Latest verified run in this workspace: **8 tests ran in 0.293s — OK** (covering `config.py` defaults, `.env` parsing, `py_compile` checks across all 7 Python modules, `manifest.json` validity, removal of excluded docs, feature count consistency, domain normalization logic, and `retrain_model.py` CLI parsing).
+### Verified Model Training & Auto-Retraining Runs (Windows Host, 2026-12-31)
 
-Verify model metadata with:
+| Version | Mode / Source | Rows (B/A) | Features | Accuracy | 
+| ----- | ----- | ----- | ----- | ----- | 
+| `20261231_205212` *(active)* | Real CICIDS2017 + live staged CSV | 200,000 / 200,000 | 31 | **98.62%** |
+| `20261231_140454` | Real CICIDS2017 (`--data-dir ./CICIDS2017`) | 200,000 / 200,000 | 31 | **98.62%** | 
+| `20261231_140520` | Synthetic smoke test (`--bootstrap`) | 500 / 500 | 31 | 99.60% *(synthetic)* | 
+| `20261231_140907` | Autonomous `Scheduler` retrain (CICIDS2017 + live staged CSV) | 200,000 / 200,000 | 31 | **98.59%** | 
 
-```powershell
-uv run python list_model_versions.py
-```
+### Verified Runtime Pipeline Checks
 
----
+* `ai_whole_pipeline.py` loaded XGBoost **once** at startup (zero worker reloads during `NFStreamer` processing) and served `200 OK` on `:5001`.
+
+* `tshark_service.py` captured rolling 60s `.pcap` files on `Wi-Fi` and served `:5000`.
+
+* `bridge_sender.py` streamed `example.com` (`0.99`, `High`, `Malicious Flow`, `siftwire_bridge`) to the live deployed dashboard.
 
 ## 12. Configuration Reference
 
-All settings live in `config.py` and can be overridden in `.env` or environment variables:
+All local variables are loaded from `.env` via `config.py` (no third-party `python-dotenv` required):
 
-| Variable | Default | Description |
-| :--- | :--- | :--- |
-| `SAFEBROWSE_BASE_DIR` | `<repo root>` | Root directory for captures, CSVs, logs, `parent/`, and `models/` |
-| `SAFEBROWSE_MODEL_PATH` | `models/active/model_nfstream_features.json` | Active XGBoost JSON model file |
-| `SAFEBROWSE_MODEL_TRAINING_DIR` | `model_training/` | Directory containing `retrain_model.py` |
-| `SAFEBROWSE_API_HOST` / `SAFEBROWSE_API_PORT` | `127.0.0.1` / `5001` | Flask AI pipeline bind address |
-| `SAFEBROWSE_ALLOWED_ORIGINS` | `*` | Comma-separated CORS origins |
-| `SAFEBROWSE_API_TOKEN` | *(empty)* | Optional token required via `X-API-Token` on `/clear` and `/block_manual` |
-| `SAFEBROWSE_POLL_INTERVAL` | `6` | Seconds between `flow_captures/*.pcap` scans |
-| `SAFEBROWSE_NFSTREAM_TIMEOUT` | `180` | Declared timeout constant (not enforced inside `NFStreamer`) |
-| `SAFEBROWSE_RELOAD_INTERVAL` | `60` | Seconds between model `mtime` checks |
-| `SAFEBROWSE_RETRAIN_INTERVAL` | `120` | Seconds between `training_data/staging/` checks |
-| `SAFEBROWSE_KEEP_ISOLATED_DIR` | `false` | Retain temporary per-pcap folders for debugging |
-| `SAFEBROWSE_SAVE_NFSTREAM_LOGS` | `true` | Write processing summaries to `logs/last_nfstream.log` |
-| `SAFEBROWSE_SCALE_MS_TO_US` | `false` | Multiply NFStream ms duration/IAT fields by `1000` for CICIDS2017-trained models |
-| `TSHARK_HOST` / `TSHARK_PORT` | `127.0.0.1` / `5000` | Tshark capture service bind address |
-| `TSHARK_PATH` | Auto-detected | Explicit path to `tshark` executable |
-| `TSHARK_IFACE` | `Wi-Fi` | Capture interface passed to `tshark -i` |
-| `TSHARK_CAPTURE_DURATION` | `60` | Seconds per rolling `.pcap` file |
-| `BRIDGE_LOCAL_API_BASE` | `http://127.0.0.1:5001` | Source API for `bridge_sender.py` |
-| `BRIDGE_WEBSITE_BASE_URL` | `https://webguard-ofao.onrender.com` | Destination API for `bridge_sender.py` |
-| `BRIDGE_CHECK_INTERVAL` | `2` | Polling interval in seconds for `bridge_sender.py` |
-| `BRIDGE_SOURCE_LABEL` | `safebrowse_bridge` | `source` field sent in bridge JSON payloads |
+| Variable | Default | Description | 
+| ----- | ----- | ----- | 
+| `SAFEBROWSE_BASE_DIR` | `<repo root>` | Root directory for captures, CSVs, logs, `parent/`, and `models/` | 
+| `SAFEBROWSE_MODEL_PATH` | `models/active/model_nfstream_features.json` | Active XGBoost JSON model | 
+| `SAFEBROWSE_API_HOST` / `PORT` | `127.0.0.1` / `5001` | Local AI pipeline bind address | 
+| `SAFEBROWSE_ALLOWED_ORIGINS` | `*` | Comma-separated CORS origins | 
+| `SAFEBROWSE_API_TOKEN` | *(empty)* | Optional `X-API-Token` required for `/clear` and `/block_manual` | 
+| `SAFEBROWSE_POLL_INTERVAL` | `6` | Seconds between `.pcap` folder scans | 
+| `SAFEBROWSE_RELOAD_INTERVAL` | `60` | Seconds between model `mtime` checks | 
+| `SAFEBROWSE_RETRAIN_INTERVAL` | `120` | Seconds between `training_data/staging/` checks | 
+| `SAFEBROWSE_SCALE_MS_TO_US` | `false` | Multiply NFStream ms duration/IAT fields by `1000` | 
+| `TSHARK_HOST` / `PORT` | `127.0.0.1` / `5000` | Capture service bind address | 
+| `TSHARK_PATH` | Auto-detected | Explicit path to `tshark` executable | 
+| `TSHARK_IFACE` | `Wi-Fi` | Interface passed to `tshark -i` | 
+| `TSHARK_CAPTURE_DURATION` | `60` | Seconds per rolling `.pcap` capture | 
+| `BRIDGE_WEBSITE_BASE_URL` | `http://127.0.0.1:8080` | Local or cloud dashboard base URL | 
+| `BRIDGE_API_KEY` | *(empty)* | Sent as `X-API-Key` to cloud dashboard | 
+| `BRIDGE_SOURCE_LABEL` | `siftwire_bridge` | `source` field attached to forwarded verdicts | 
+| `BRIDGE_CHECK_INTERVAL` | `2` | Seconds between local API polls | 
+| `DATABASE_URL` *(cloud)* | *(empty → SQLite)* | PostgreSQL connection string for `dashboard/app.py` | 
+| `DASHBOARD_API_KEY` *(cloud)* | *(empty)* | Protects cloud ingest and `DELETE` endpoints | 
 
----
+## 13. Limitations & Troubleshooting
 
-## 13. Limitations and Future Improvements
+* **`curl` header error on Windows PowerShell:** PowerShell aliases `curl` to `Invoke-WebRequest`. Use `Invoke-RestMethod` or `curl.exe`.
 
-- **Live runtime dependencies not pre-installed in this sandbox:** `flask`, `flask-cors`, `xgboost`, `nfstream`, `scikit-learn`, and `tshark` must be installed on your host machine to run packet captures and real model training/inference.
-- **No trained model weights bundled:** Run `uv run python model_training/retrain_model.py --data-dir ./CICIDS2017` (or `--bootstrap` for smoke testing) before starting `ai_whole_pipeline.py`.
-- **Remote safe-URL endpoint workaround:** `bridge_sender.py` posts low-risk URLs to `/api/ingest/unsafe-url` because `/api/ingest/safe-url` returned HTTP `500` during earlier testing.
-- **In-memory bridge deduplication:** Restarting `bridge_sender.py` resets `sent_unsafe` and `sent_safe`.
-- **MV3 alarm clamping:** Chrome may clamp `chrome.alarms.create(..., { periodInMinutes: 8/60 })` to 30s–60s depending on browser version.
+* **`401 Unauthorized` from cloud dashboard:** Ensure `BRIDGE_API_KEY` in local `.env` matches `DASHBOARD_API_KEY` on your cloud host exactly.
 
----
+* **`Read timed out` on first bridge request:** Free-tier cloud hosts sleep when idle; `bridge_sender.py` uses `timeout=30` to wait out cold starts.
 
-## 14. Additional Documentation
+* **No hardcoded personal path assumptions in code:** If `test_config_defaults_are_portable` flags a local username in `config.BASE_DIR`, that only reflects the local user directory path where the repo is cloned—`config.py` contains no hardcoded usernames.
 
-- [`docs/END_TO_END_SETUP.md`](docs/END_TO_END_SETUP.md) — Step-by-step setup guide.
-- [`docs/PROJECT_RUN_NOTES.md`](docs/PROJECT_RUN_NOTES.md) — Historical development and run notes.
-- [`docs/README.md`](docs/README.md) — Original shorter README.
+* **In-memory bridge deduplication:** Restarting `bridge_sender.py` clears `sent_unsafe`/`sent_safe` and re-sends rows still in `alerts.csv`. Remove test rows (e.g., `example.com`) from `alerts.csv` after smoke testing.
+
+## Setup & Repository Hygiene
+
+- For step-by-step installation, deployment, and verification commands, see [SETUP.md](https://www.google.com/search?q=SETUP.md).
+- Keep `.env`, `.env.*` (except `.env.example`), `parent/`, `safe.csv`, `alerts.csv`, `*.db`, `final_tskark_extension/_metadata/`, `models/versions/`, `models/active/*.json`, `test_dummy*.csv`, and `nfstream_test_output.csv` untracked in Git.

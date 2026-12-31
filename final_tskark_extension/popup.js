@@ -13,28 +13,28 @@ document.addEventListener('DOMContentLoaded', () => {
     const captureStatus = document.getElementById('captureStatus');
 
     // ==========================================
-    // SAFEBROWSE LOGIC
+    // SIFTWIRE LOGIC
     // ==========================================
 
-    function updateSafeBrowseUI(enabled) {
+    function updateSiftWireUI(enabled) {
         if (enabled) {
             statusCard.classList.remove('disabled');
             statusIcon.textContent = '🛡️';
             statusText.textContent = 'Protection Active';
-            statusSubtitle.textContent = 'SafeBrowse is guarding you';
+            statusSubtitle.textContent = 'SiftWire is guarding you';
             toggleSwitch.classList.add('active');
         } else {
             statusCard.classList.add('disabled');
             statusIcon.textContent = '⚠️';
             statusText.textContent = 'Protection Disabled';
-            statusSubtitle.textContent = 'SafeBrowse is off';
+            statusSubtitle.textContent = 'SiftWire is off';
             toggleSwitch.classList.remove('active');
         }
     }
 
     // Load initial state
     chrome.storage.local.get(['enabled'], ({ enabled }) => {
-        updateSafeBrowseUI(enabled !== false);
+        updateSiftWireUI(enabled !== false);
     });
 
     // Toggle click handler
@@ -42,7 +42,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const isEnabled = !toggleSwitch.classList.contains('active');
 
         // Update UI immediately
-        updateSafeBrowseUI(isEnabled);
+        updateSiftWireUI(isEnabled);
 
         // Save state
         chrome.storage.local.set({ enabled: isEnabled });

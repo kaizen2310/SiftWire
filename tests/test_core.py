@@ -1,4 +1,4 @@
-"""Standard-library unit tests for SafeBrowse configuration, helpers, and assets."""
+"""Standard-library unit tests for SiftWire configuration, helpers, and assets."""
 
 import json
 import os
@@ -17,9 +17,12 @@ class TestConfigAndFiles(unittest.TestCase):
         self.assertEqual(config.API_PORT, 5001)
         self.assertEqual(config.TSHARK_PORT, 5000)
         self.assertEqual(config.RETRAIN_INTERVAL, 120)
-        self.assertEqual(config.BRIDGE_SOURCE_LABEL, "safebrowse_bridge")
-        self.assertNotIn("shree", config.BASE_DIR.lower())
-        self.assertNotIn("lenovo", config.BASE_DIR.lower())
+        self.assertEqual(config.BRIDGE_SOURCE_LABEL, "siftwire_bridge")
+        config_path = os.path.join(PROJECT_ROOT, "config.py")
+        with open(config_path, "r", encoding="utf-8") as f:
+            config_source = f.read().lower()
+        self.assertNotIn("shree", config_source)
+        self.assertNotIn("lenovo", config_source)
 
     def test_dotenv_loader_parses_values(self):
         import config

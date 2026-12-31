@@ -1,4 +1,4 @@
-"""Train or retrain the SafeBrowse 31-feature XGBoost flow classifier.
+"""Train or retrain the SiftWire 31-feature XGBoost flow classifier.
 
 Usage:
     # 1) Create a synthetic bootstrap model for immediate end-to-end smoke testing:

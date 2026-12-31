@@ -6,6 +6,8 @@ training_data/
 model_152_features.json
 model_nfstream_features.json
 model_nfstream_features_previous.json
+models/versions/
+models/active/*.json
 
 # Logs
 logs/
@@ -21,17 +23,30 @@ __pycache__/
 # Jupyter checkpoints
 .ipynb_checkpoints/
 
-# Flow captures
+# Flow captures & runtime state
 flow_captures/
 cicflow_output/
+parent/
+safe.csv
+alerts.csv
+*.db
+
+# Browser-generated extension metadata
+final_tskark_extension/_metadata/
 
 # VS Code
 .vscode/
 
-# Misc output
+# Misc output & test artifacts
 test_v014_output
+test_dummy*.csv
+nfstream_test_output.csv
 .neon
 node_modules/
 
-#environment 
+# Environment
 .env
+.env.*
+!.env.example
+
+.C:\Users\shree\projects\SiftWire\docs\IEEE_Project_Paper.md
