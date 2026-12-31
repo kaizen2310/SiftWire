@@ -30,3 +30,5 @@ cicflow_output/
 
 # Misc output
 test_v014_output
+.neon
+node_modules/

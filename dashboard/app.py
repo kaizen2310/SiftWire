@@ -1,4 +1,9 @@
-"""Self-hosted SafeBrowse Cloud Dashboard & Ingestion API (Render-ready)."""
+"""Self-hosted SafeBrowse Cloud Dashboard & Ingestion API.
+
+Database backend:
+- Set DATABASE_URL (e.g., Neon or Supabase PostgreSQL) for persistent cloud storage.
+- Leave DATABASE_URL unset to fall back to local SQLite (safebrowse.db).
+"""
 
 import csv
 from datetime import datetime, timezone
@@ -10,36 +15,75 @@ from urllib.parse import urlparse
 from flask import Flask, Response, jsonify, render_template, request
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+# Normalize legacy postgres:// URLs for psycopg
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+USE_POSTGRES = DATABASE_URL.startswith("postgresql://")
+
 DB_PATH = os.environ.get("DASHBOARD_DB_PATH", os.path.join(BASE_DIR, "safebrowse.db"))
 API_KEY = os.environ.get("DASHBOARD_API_KEY", "").strip()
 
 app = Flask(__name__, template_folder=os.path.join(BASE_DIR, "templates"))
 
 
-def get_conn():
+def _get_conn():
+    if USE_POSTGRES:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        return psycopg.connect(DATABASE_URL, row_factory=dict_row)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
 
+def _placeholder():
+    return "%s" if USE_POSTGRES else "?"
+
+
+def _execute(conn, sql, params=()):
+    ph = _placeholder()
+    formatted = sql.replace("?", ph)
+    return conn.execute(formatted, params)
+
+
 def init_db():
-    os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
-    with get_conn() as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                url TEXT NOT NULL,
-                domain TEXT NOT NULL,
-                risk_score REAL NOT NULL DEFAULT 0.0,
-                risk_level TEXT NOT NULL DEFAULT 'Low',
-                category TEXT NOT NULL DEFAULT 'Benign Flow',
-                source TEXT NOT NULL DEFAULT 'safebrowse_bridge',
-                detected_at TEXT NOT NULL,
-                created_at TEXT NOT NULL
+    if not USE_POSTGRES:
+        os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
+    with _get_conn() as conn:
+        if USE_POSTGRES:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS events (
+                    id SERIAL PRIMARY KEY,
+                    url TEXT NOT NULL,
+                    domain TEXT NOT NULL,
+                    risk_score DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                    risk_level TEXT NOT NULL DEFAULT 'Low',
+                    category TEXT NOT NULL DEFAULT 'Benign Flow',
+                    source TEXT NOT NULL DEFAULT 'safebrowse_bridge',
+                    detected_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
             )
-            """
-        )
+        else:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    url TEXT NOT NULL,
+                    domain TEXT NOT NULL,
+                    risk_score REAL NOT NULL DEFAULT 0.0,
+                    risk_level TEXT NOT NULL DEFAULT 'Low',
+                    category TEXT NOT NULL DEFAULT 'Benign Flow',
+                    source TEXT NOT NULL DEFAULT 'safebrowse_bridge',
+                    detected_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_events_domain ON events(domain)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_events_risk ON events(risk_level)")
         conn.commit()
@@ -83,16 +127,29 @@ def store_event(payload, default_level="High", default_score=0.99, default_categ
     now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     detected_at = str(payload.get("detectedAt") or now_iso).strip() or now_iso
 
-    with get_conn() as conn:
-        cursor = conn.execute(
-            """
-            INSERT INTO events (url, domain, risk_score, risk_level, category, source, detected_at, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (url, domain, risk_score, risk_level, category, source, detected_at, now_iso),
-        )
+    with _get_conn() as conn:
+        if USE_POSTGRES:
+            cur = _execute(
+                conn,
+                """
+                INSERT INTO events (url, domain, risk_score, risk_level, category, source, detected_at, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                RETURNING *
+                """,
+                (url, domain, risk_score, risk_level, category, source, detected_at, now_iso),
+            )
+            row = cur.fetchone()
+        else:
+            cur = _execute(
+                conn,
+                """
+                INSERT INTO events (url, domain, risk_score, risk_level, category, source, detected_at, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (url, domain, risk_score, risk_level, category, source, detected_at, now_iso),
+            )
+            row = _execute(conn, "SELECT * FROM events WHERE id = ?", (cur.lastrowid,)).fetchone()
         conn.commit()
-        row = conn.execute("SELECT * FROM events WHERE id = ?", (cursor.lastrowid,)).fetchone()
     return dict(row), None
 
 
@@ -101,7 +158,7 @@ init_db()
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok"}), 200
+    return jsonify({"status": "ok", "database": "postgres" if USE_POSTGRES else "sqlite"}), 200
 
 
 @app.route("/", methods=["GET"])
@@ -165,20 +222,27 @@ def list_events():
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
 
-    with get_conn() as conn:
-        rows = conn.execute(
+    with _get_conn() as conn:
+        rows = _execute(
+            conn,
             f"SELECT * FROM events {where_sql} ORDER BY id DESC LIMIT ?",
             (*params, limit),
         ).fetchall()
-        total = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
-        unsafe_count = conn.execute(
-            "SELECT COUNT(*) FROM events WHERE LOWER(risk_level) IN ('high', 'medium', 'critical')"
-        ).fetchone()[0]
-        safe_count = conn.execute(
-            "SELECT COUNT(*) FROM events WHERE LOWER(risk_level) = 'low'"
-        ).fetchone()[0]
-        last_row = conn.execute("SELECT detected_at FROM events ORDER BY id DESC LIMIT 1").fetchone()
-        unique_domains = conn.execute("SELECT COUNT(DISTINCT domain) FROM events").fetchone()[0]
+        total = list(_execute(conn, "SELECT COUNT(*) FROM events").fetchone().values())[0] if USE_POSTGRES else _execute(conn, "SELECT COUNT(*) FROM events").fetchone()[0]
+        unsafe_row = _execute(
+            conn,
+            "SELECT COUNT(*) FROM events WHERE LOWER(risk_level) IN ('high', 'medium', 'critical')",
+        ).fetchone()
+        unsafe_count = list(unsafe_row.values())[0] if USE_POSTGRES else unsafe_row[0]
+        safe_row = _execute(
+            conn,
+            "SELECT COUNT(*) FROM events WHERE LOWER(risk_level) = 'low'",
+        ).fetchone()
+        safe_count = list(safe_row.values())[0] if USE_POSTGRES else safe_row[0]
+        last_row = _execute(conn, "SELECT detected_at FROM events ORDER BY id DESC LIMIT 1").fetchone()
+        last_event_at = (last_row["detected_at"] if last_row else None)
+        uniq_row = _execute(conn, "SELECT COUNT(DISTINCT domain) FROM events").fetchone()
+        unique_domains = list(uniq_row.values())[0] if USE_POSTGRES else uniq_row[0]
 
     return jsonify({
         "summary": {
@@ -186,7 +250,7 @@ def list_events():
             "unsafe": unsafe_count,
             "safe": safe_count,
             "unique_domains": unique_domains,
-            "last_event_at": last_row[0] if last_row else None,
+            "last_event_at": last_event_at,
         },
         "events": [dict(r) for r in rows],
     })
@@ -196,8 +260,8 @@ def list_events():
 def delete_event(event_id):
     if not is_authorized():
         return jsonify({"error": "Unauthorized"}), 401
-    with get_conn() as conn:
-        cur = conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
+    with _get_conn() as conn:
+        cur = _execute(conn, "DELETE FROM events WHERE id = ?", (event_id,))
         conn.commit()
     if cur.rowcount == 0:
         return jsonify({"error": "Not found"}), 404
@@ -206,8 +270,11 @@ def delete_event(event_id):
 
 @app.route("/api/export.csv", methods=["GET"])
 def export_csv():
-    with get_conn() as conn:
-        rows = conn.execute("SELECT id, domain, url, risk_score, risk_level, category, source, detected_at FROM events ORDER BY id DESC").fetchall()
+    with _get_conn() as conn:
+        rows = _execute(
+            conn,
+            "SELECT id, domain, url, risk_score, risk_level, category, source, detected_at FROM events ORDER BY id DESC",
+        ).fetchall()
 
     buf = io.StringIO()
     writer = csv.writer(buf)
