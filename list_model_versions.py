@@ -1,15 +1,13 @@
+"""Inspect active and versioned SafeBrowse model metadata JSON files."""
+
 import glob
 import json
 import os
-from datetime import datetime
 
+import config
 
-PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
-MODEL_TRAINING_DIR = os.path.join(os.path.dirname(PROJECT_DIR), "model_training")
-MODEL_VERSION_DIR = os.path.join(MODEL_TRAINING_DIR, "models", "versions")
-ACTIVE_METADATA_PATH = os.path.join(
-    MODEL_TRAINING_DIR, "models", "active", "model_nfstream_features.metrics.json"
-)
+MODEL_VERSION_DIR = config.VERSIONED_MODELS_DIR
+ACTIVE_METADATA_PATH = config.ACTIVE_METADATA_PATH
 
 
 def load_json(path):
@@ -39,9 +37,10 @@ def print_model_row(metadata_path):
     benign = metadata.get("final_benign_rows", "unknown")
     attack = metadata.get("final_attack_rows", "unknown")
     features = metadata.get("features_used_count", "unknown")
+    synthetic = " [synthetic]" if metadata.get("synthetic_bootstrap") else ""
 
     print(
-        f"{version} | accuracy={accuracy} | active={promoted} | "
+        f"{version} | accuracy={accuracy} | active={promoted}{synthetic} | "
         f"rows B/A={benign}/{attack} | features={features} | created={created_at}"
     )
 
@@ -52,7 +51,7 @@ def main():
     if os.path.exists(ACTIVE_METADATA_PATH):
         print_model_row(ACTIVE_METADATA_PATH)
     else:
-        print("No active metadata found yet. Run model_training/retrain_model.py once to create it.")
+        print("No active metadata found yet. Run python model_training/retrain_model.py to create it.")
 
     print()
     print("Versioned models")

@@ -1,0 +1,99 @@
+{
+  "model_name": "model_nfstream_features",
+  "version": "20261231_140520",
+  "created_at": "2026-12-31T14:05:20",
+  "model_type": "xgboost.XGBClassifier",
+  "model_format": "xgboost_json",
+  "model_path": "models\\versions\\model_nfstream_features_20261231_140520.json",
+  "active_model_path": "models\\active\\model_nfstream_features.json",
+  "promoted_to_active": true,
+  "synthetic_bootstrap": true,
+  "random_state": 42,
+  "features_used_count": 31,
+  "features_used": [
+    "Flow Duration",
+    "Total Fwd Packets",
+    "Total Backward Packets",
+    "Total Length of Fwd Packets",
+    "Total Length of Bwd Packets",
+    "Fwd Packet Length Mean",
+    "Fwd Packet Length Max",
+    "Fwd Packet Length Min",
+    "Bwd Packet Length Mean",
+    "Bwd Packet Length Max",
+    "Bwd Packet Length Min",
+    "Flow Bytes/s",
+    "Flow Packets/s",
+    "Flow IAT Mean",
+    "Flow IAT Max",
+    "Flow IAT Min",
+    "Fwd IAT Mean",
+    "Bwd IAT Mean",
+    "FIN Flag Count",
+    "SYN Flag Count",
+    "RST Flag Count",
+    "PSH Flag Count",
+    "ACK Flag Count",
+    "URG Flag Count",
+    "Average Packet Size",
+    "Fwd Avg Bytes/Bulk",
+    "Bwd Avg Bytes/Bulk",
+    "Subflow Fwd Packets",
+    "Subflow Fwd Bytes",
+    "Subflow Bwd Packets",
+    "Subflow Bwd Bytes"
+  ],
+  "missing_features": [],
+  "target_benign_rows": 200000,
+  "target_attack_rows": 200000,
+  "final_benign_rows": 500,
+  "final_attack_rows": 500,
+  "training_rows": 750,
+  "test_rows": 250,
+  "accuracy": 0.996,
+  "classification_report": {
+    "Benign": {
+      "precision": 0.9920634920634921,
+      "recall": 1.0,
+      "f1-score": 0.9960159362549801,
+      "support": 125.0
+    },
+    "Attack": {
+      "precision": 1.0,
+      "recall": 0.992,
+      "f1-score": 0.9959839357429718,
+      "support": 125.0
+    },
+    "accuracy": 0.996,
+    "macro avg": {
+      "precision": 0.996031746031746,
+      "recall": 0.996,
+      "f1-score": 0.995999935998976,
+      "support": 250.0
+    },
+    "weighted avg": {
+      "precision": 0.996031746031746,
+      "recall": 0.996,
+      "f1-score": 0.995999935998976,
+      "support": 250.0
+    }
+  },
+  "confusion_matrix": {
+    "labels": [
+      "Benign",
+      "Attack"
+    ],
+    "matrix": [
+      [
+        125,
+        0
+      ],
+      [
+        1,
+        124
+      ]
+    ]
+  },
+  "new_training_files": [],
+  "historical_files_used": []
+}

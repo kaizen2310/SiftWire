@@ -8,6 +8,7 @@ let unsafeUrls = new Set();
 let safeUrls = new Set();
 let unsafeIps = new Set();
 let safeIps = new Set();
+let bypassedHosts = new Set();
 let polling = false;
 const pollAlarmName = "ai_server_poll";
 
@@ -175,6 +176,8 @@ async function applyTsharkBlockingRules() {
 
         Array.from(unsafeUrls).forEach((origin) => {
             if (!origin) return;
+            const hostCheck = origin.replace(/^https?:\/\//, "").replace(/\/$/, "").toLowerCase();
+            if (bypassedHosts.has(hostCheck)) return;
             const filter = hostToFilter(origin);
             const rule = {
                 id: idCounter++,
@@ -295,7 +298,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             console.log(" SafeBrowse rules removed");
         }
     } else if (msg.type === "bypass") {
-        sendResponse({ success: true });
+        try {
+            const parsed = new URL(msg.url);
+            const host = parsed.hostname.replace(/^www\./, "").toLowerCase();
+            if (host) {
+                bypassedHosts.add(host);
+                chrome.storage.local.set({ bypassedHosts: Array.from(bypassedHosts) });
+                applyTsharkBlockingRules();
+            }
+            sendResponse({ success: true, bypassed: host });
+        } catch (e) {
+            sendResponse({ success: false, error: String(e) });
+        }
+        return true;
     }
 
 

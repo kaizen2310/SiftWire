@@ -5,7 +5,7 @@ This file is a quick memory guide for returning to this project later.
 Actual project folder:
 
 ```powershell
-C:\Users\shree\projects\safebrowse
+<PROJECT_ROOT>
 ```
 
 ## What This Project Does
@@ -485,7 +485,7 @@ C:\Program Files\Wireshark\tshark.exe
 From the project folder:
 
 ```powershell
-cd C:\Users\shree\projects\safebrowse
+cd <PROJECT_ROOT>
 .\.venv\Scripts\Activate.ps1
 ```
 
@@ -509,26 +509,26 @@ python -c "import flask, flask_cors, pandas, numpy, joblib, xgboost, sklearn, re
 The code should point to:
 
 ```text
-C:\Users\shree\projects\safebrowse
+<PROJECT_ROOT>
 ```
 
 Check for old paths:
 
 ```powershell
-rg "D:\\cp|D:\\wireshark|C:\\Users\\Lenovo" .
+rg "D:\\cp|D:\\wireshark|C:\\Users\\<user>" .
 ```
 
 Expected important settings:
 
 ```python
-BASE_DIR = r"C:\Users\shree\projects\safebrowse"
+BASE_DIR = r"<PROJECT_ROOT>"
 ```
 
 In `tshark_service.py`:
 
 ```python
 iface = "Wi-Fi"
-save_dir = r"C:\Users\shree\projects\safebrowse\flow_captures"
+save_dir = r"<PROJECT_ROOT>\flow_captures"
 ```
 
 Tshark command should use either:
@@ -548,7 +548,7 @@ or:
 Open terminal 1:
 
 ```powershell
-cd C:\Users\shree\projects\safebrowse
+cd <PROJECT_ROOT>
 .\.venv\Scripts\Activate.ps1
 python ai_whole_pipeline.py
 ```
@@ -556,7 +556,7 @@ python ai_whole_pipeline.py
 Open terminal 2:
 
 ```powershell
-cd C:\Users\shree\projects\safebrowse
+cd <PROJECT_ROOT>
 .\.venv\Scripts\Activate.ps1
 python tshark_service.py
 ```

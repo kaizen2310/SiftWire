@@ -26,27 +26,29 @@ import joblib
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 
-# ================== CONFIG (EDIT these to match your machine) ==================
-BASE_DIR = r"C:\Users\shree\projects\safebrowse"
+import config
 
-FLOW_CAPTURE_DIR = os.path.join(BASE_DIR, "flow_captures")
-PROCESSED_DIR = os.path.join(FLOW_CAPTURE_DIR, "processed")
-CSV_OUTPUT_DIR = os.path.join(BASE_DIR, "cicflow_output")
-LOG_DIR = os.path.join(BASE_DIR, "logs")
-PARENT_DIR = os.path.join(BASE_DIR, "parent")
-ALERTS_CSV = os.path.join(BASE_DIR, "alerts.csv")
-SAFE_CSV = os.path.join(BASE_DIR, "safe.csv")
-TRAINING_DATA_DIR = os.path.join(BASE_DIR, "training_data")
-STAGING_DIR = os.path.join(TRAINING_DATA_DIR, "staging")
-MODEL_TRAINING_DIR = os.path.join(os.path.dirname(BASE_DIR), "model_training")
-MODEL_PATH = os.path.join(MODEL_TRAINING_DIR, "models", "active", "model_nfstream_features.json")
-# model path - using nfstream-optimized model
+# ================== CONFIG (loaded from config.py / .env) ==================
+BASE_DIR = config.BASE_DIR
+
+FLOW_CAPTURE_DIR = config.FLOW_CAPTURE_DIR
+PROCESSED_DIR = config.PROCESSED_DIR
+CSV_OUTPUT_DIR = config.CSV_OUTPUT_DIR
+LOG_DIR = config.LOG_DIR
+PARENT_DIR = config.PARENT_DIR
+ALERTS_CSV = config.ALERTS_CSV
+SAFE_CSV = config.SAFE_CSV
+TRAINING_DATA_DIR = config.TRAINING_DATA_DIR
+STAGING_DIR = config.STAGING_DIR
+MODEL_TRAINING_DIR = config.MODEL_TRAINING_DIR
+MODEL_PATH = config.MODEL_PATH
 
 # nfstream configuration
-POLL_INTERVAL = 6     # seconds between checking for new pcaps
-NFSTREAM_TIMEOUT = 180 # seconds timeout for nfstream processing
-KEEP_ISOLATED_DIR = False   # set True while debugging to keep temporary pcap folders
-SAVE_NFSTREAM_LOGS = True    # save last processing logs
+POLL_INTERVAL = config.POLL_INTERVAL
+NFSTREAM_TIMEOUT = config.NFSTREAM_TIMEOUT
+KEEP_ISOLATED_DIR = config.KEEP_ISOLATED_DIR
+SAVE_NFSTREAM_LOGS = config.SAVE_NFSTREAM_LOGS
+SCALE_MS_TO_US = config.SCALE_MS_TO_US
 # ==============================================================================
 
 # Expected nfstream features (31 features used in Model B)
@@ -87,25 +89,34 @@ alerts_log_lock = threading.Lock()
 safe_log_lock = threading.Lock()
 parent_lock = threading.Lock()
 
-# === Load ML model (XGBoost) ===
-if not os.path.exists(MODEL_PATH):
-    raise FileNotFoundError(f"Model file not found at: {MODEL_PATH}")
-
-print("[MODEL] Loading XGBoost model from:", MODEL_PATH)
-try:
-    from xgboost import XGBClassifier
-    model = XGBClassifier()
-    model.load_model(MODEL_PATH)
-    last_model_update_time = datetime.fromtimestamp(os.path.getmtime(MODEL_PATH)).isoformat()
-    print("[MODEL] XGBoost model loaded successfully")
-except Exception as e:
-    print(f"[MODEL] Error loading initial model: {e}")
-    model = None
-    last_model_update_time = "Error"
-
-# Set feature names to the nfstream 31-feature set
+# === Load ML model (XGBoost) lazily in main process only ===
+# Moving model loading into load_initial_model() prevents Windows multiprocessing
+# workers spawned by NFStreamer from re-loading XGBoost on module import.
+model = None
 FEATURE_NAMES = NFSTREAM_FEATURE_COLUMNS
-print("[MODEL] Feature names count:", len(FEATURE_NAMES))
+
+def load_initial_model():
+    global model, last_model_update_time
+    if not os.path.exists(MODEL_PATH):
+        raise FileNotFoundError(
+            f"Model file not found at: {MODEL_PATH}. "
+            "Run `python model_training/retrain_model.py --data-dir ./CICIDS2017` "
+            "or `python model_training/retrain_model.py --bootstrap` for smoke testing."
+        )
+
+    print("[MODEL] Loading XGBoost model from:", MODEL_PATH)
+    try:
+        from xgboost import XGBClassifier
+        loaded = XGBClassifier()
+        loaded.load_model(MODEL_PATH)
+        model = loaded
+        last_model_update_time = datetime.fromtimestamp(os.path.getmtime(MODEL_PATH)).isoformat()
+        print("[MODEL] XGBoost model loaded successfully")
+        print("[MODEL] Feature names count:", len(FEATURE_NAMES))
+    except Exception as e:
+        print(f"[MODEL] Error loading initial model: {e}")
+        model = None
+        last_model_update_time = "Error"
 
 # ===== Parent mapping storage helpers =====
 # Each parent mapping stored as JSON file: PARENT_DIR/<parent>.json  with {"parent":"example.com","sources":["1.2.3.4", ...]}
@@ -242,7 +253,8 @@ def run_nfstream(input_dir, output_dir, timeout=NFSTREAM_TIMEOUT):
     
     try:
         # Basic mappings from nfstream to our expected column names
-        mapped_df['Flow Duration'] = combined_flows['bidirectional_duration_ms']
+        time_scale = 1000.0 if SCALE_MS_TO_US else 1.0
+        mapped_df['Flow Duration'] = combined_flows['bidirectional_duration_ms'] * time_scale
         mapped_df['Total Fwd Packets'] = combined_flows['src2dst_packets']
         mapped_df['Total Backward Packets'] = combined_flows['dst2src_packets']
         mapped_df['Total Length of Fwd Packets'] = combined_flows['src2dst_bytes']
@@ -263,11 +275,11 @@ def run_nfstream(input_dir, output_dir, timeout=NFSTREAM_TIMEOUT):
         mapped_df['Flow Packets/s'] = (combined_flows['src2dst_packets'] + combined_flows['dst2src_packets']) / duration_sec
         
         # Inter-arrival times
-        mapped_df['Flow IAT Mean'] = combined_flows['bidirectional_mean_piat_ms']
-        mapped_df['Flow IAT Max'] = combined_flows['bidirectional_max_piat_ms']
-        mapped_df['Flow IAT Min'] = combined_flows['bidirectional_min_piat_ms']
-        mapped_df['Fwd IAT Mean'] = combined_flows['src2dst_mean_piat_ms']
-        mapped_df['Bwd IAT Mean'] = combined_flows['dst2src_mean_piat_ms']
+        mapped_df['Flow IAT Mean'] = combined_flows['bidirectional_mean_piat_ms'] * time_scale
+        mapped_df['Flow IAT Max'] = combined_flows['bidirectional_max_piat_ms'] * time_scale
+        mapped_df['Flow IAT Min'] = combined_flows['bidirectional_min_piat_ms'] * time_scale
+        mapped_df['Fwd IAT Mean'] = combined_flows['src2dst_mean_piat_ms'] * time_scale
+        mapped_df['Bwd IAT Mean'] = combined_flows['dst2src_mean_piat_ms'] * time_scale
         
         # TCP flags
         mapped_df['FIN Flag Count'] = combined_flows['bidirectional_fin_packets']
@@ -476,6 +488,9 @@ def process_csv(csv_path, source_pcap):
     
     print(f"[PROCESS] Feature Matrix X shape: {X.shape}")
 
+    if model is None:
+        print("[MODEL] Model not loaded; skipping prediction for", os.path.basename(csv_path))
+        return False, None
     print(f"[MODEL] Predicting flows from: {os.path.basename(csv_path)}")
     try:
         preds = model.predict(X)
@@ -744,7 +759,7 @@ class ModelReloader(threading.Thread):
                 print(f"[RELOADER] Error: {e}")
 
 class Scheduler(threading.Thread):
-    def __init__(self, interval=12000): # 2 minutes
+    def __init__(self, interval=config.RETRAIN_INTERVAL):
         super().__init__(daemon=True)
         self.interval = interval
 
@@ -791,11 +806,7 @@ class Scheduler(threading.Thread):
                     
                     # Trigger retraining
                     print("[SCHEDULER] Triggering retraining script...")
-                    script_path = os.path.join(
-                        os.path.dirname(os.path.dirname(__file__)),
-                        "model_training",
-                        "retrain_model.py",
-                    )
+                    script_path = config.RETRAIN_SCRIPT_PATH
                     
                     if os.path.exists(script_path):
                         try:
@@ -815,11 +826,7 @@ class Scheduler(threading.Thread):
                             print("="*60)
                             
                             # Also save to log for history
-                            log_path = os.path.join(
-                                os.path.dirname(os.path.dirname(__file__)),
-                                "model_training",
-                                "retrain_run.log",
-                            )
+                            log_path = os.path.join(MODEL_TRAINING_DIR, "retrain_run.log")
                             with open(log_path, "w", encoding="utf-8") as f:
                                 f.write(result.stdout)
                                 if result.stderr:
@@ -875,7 +882,7 @@ def load_existing_records():
 
 # ===== Flask API =====
 app = Flask("ai_alerts_parent_mode")
-CORS(app)
+CORS(app, resources={r"/*": {"origins": config.ALLOWED_ORIGINS}})
 
 @app.route("/alerts", methods=["GET"])
 def get_alerts():
@@ -939,8 +946,15 @@ def parent_post():
         add_parent_mapping(parent, source)
     return jsonify({"message": "parent mapping saved", "parent": parent}), 200
 
+def _is_authorized():
+    if not config.API_TOKEN:
+        return True
+    return request.headers.get("X-API-Token", "") == config.API_TOKEN
+
 @app.route("/block_manual", methods=["POST"])
 def block_manual():
+    if not _is_authorized():
+        return jsonify({"error": "unauthorized"}), 401
     """
     Manually block an IP or Domain.
     Expects JSON: { "ip": "1.2.3.4" } or { "domain": "bad.com" }
@@ -989,22 +1003,21 @@ def block_manual():
     return jsonify({"message": ", ".join(msg), "blocked_ips_count": len(blocked_ips), "blocked_parents_count": len(blocked_parents)})
 
 @app.route("/last_cicflow_log", methods=["GET"])
+@app.route("/last_nfstream_log", methods=["GET"])
 def last_cicflow_log():
     out = ""
-    err = ""
     try:
-        if os.path.exists(LAST_CICFLOW_STDOUT):
-            with open(LAST_CICFLOW_STDOUT, "r", encoding="utf-8") as f:
+        if os.path.exists(LAST_NFSTREAM_LOG):
+            with open(LAST_NFSTREAM_LOG, "r", encoding="utf-8") as f:
                 out = f.read()
-        if os.path.exists(LAST_CICFLOW_STDERR):
-            with open(LAST_CICFLOW_STDERR, "r", encoding="utf-8") as f:
-                err = f.read()
     except Exception:
         pass
-    return jsonify({"stdout": out[:8000], "stderr": err[:8000]})
+    return jsonify({"stdout": out[:8000], "stderr": ""})
 
 @app.route("/clear", methods=["POST"])
 def clear_all():
+    if not _is_authorized():
+        return jsonify({"error": "unauthorized"}), 401
     with alerts_log_lock:
         blocked_parents.clear()
         blocked_ips.clear()
@@ -1030,7 +1043,7 @@ def status():
     })
 
 def start_flask():
-    app.run(host="127.0.0.1", port=5001, debug=False, use_reloader=False)
+    app.run(host=config.API_HOST, port=config.API_PORT, debug=False, use_reloader=False)
 
 # ===== Main =====
 if __name__ == "__main__":
@@ -1046,18 +1059,21 @@ if __name__ == "__main__":
     print(" KEEP_ISOLATED_DIR:", KEEP_ISOLATED_DIR)
     print()
 
+    # Load XGBoost model in the main process only (avoids NFStreamer spawn reloads)
+    load_initial_model()
+
     # Load historical data
     load_existing_records()
 
     flask_thread = threading.Thread(target=start_flask, daemon=True)
     flask_thread.start()
-    print("[MAIN] Flask API started on http://127.0.0.1:5001")
+    print(f"[MAIN] Flask API started on http://{config.API_HOST}:{config.API_PORT}")
 
     # Start autonomous threads
-    reloader = ModelReloader(interval=60)
+    reloader = ModelReloader(interval=config.RELOAD_INTERVAL)
     reloader.start()
     
-    scheduler = Scheduler(interval=120) # 2 mins
+    scheduler = Scheduler(interval=config.RETRAIN_INTERVAL)
     scheduler.start()
 
     watcher_loop()

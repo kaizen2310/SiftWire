@@ -19,7 +19,7 @@ This project implements a real-time network traffic analysis system that detects
 
 ## Installation
 
-1.  **Clone/Download** the repository to `C:\Users\Lenovo\cp` (or adjust paths in `ai_whole_pipeline.py`).
+1.  **Clone/Download** the repository to `<PROJECT_ROOT>` (or adjust paths in `ai_whole_pipeline.py`).
 2.  **Install Python Dependencies**:
     ```bash
     pip install flask flask-cors pandas numpy joblib xgboost scikit-learn

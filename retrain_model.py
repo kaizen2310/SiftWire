@@ -1,14 +1,8 @@
-import os
+"""Top-level wrapper that runs the SafeBrowse training script."""
+
 import runpy
 
-
-PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
-TRAINING_SCRIPT = os.path.join(
-    os.path.dirname(PROJECT_DIR),
-    "model_training",
-    "retrain_model.py",
-)
-
+import config
 
 if __name__ == "__main__":
-    runpy.run_path(TRAINING_SCRIPT, run_name="__main__")
+    runpy.run_path(config.RETRAIN_SCRIPT_PATH, run_name="__main__")

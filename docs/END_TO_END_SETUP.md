@@ -5,7 +5,7 @@ This guide is for setting up the extracted/renamed project folder from scratch o
 Example project folder used below:
 
 ```powershell
-C:\Users\shree\projects\safebrowse
+<PROJECT_ROOT>
 ```
 
 If your folder path is different, replace it everywhere in this guide.
@@ -72,7 +72,7 @@ You can either add Wireshark to PATH or use that full path in `tshark_service.py
 ## 3. Open The Project
 
 ```powershell
-cd C:\Users\shree\projects\safebrowse
+cd <PROJECT_ROOT>
 ```
 
 Confirm the expected files exist:
@@ -92,7 +92,7 @@ This is the most important step after extracting/renaming the zip.
 Search for old paths:
 
 ```powershell
-rg "D:\\cp|D:\\wireshark|C:\\Users\\Lenovo" .
+rg "D:\\cp|D:\\wireshark|C:\\Users\\<user>" .
 ```
 
 If matches are printed, update them.
@@ -104,7 +104,7 @@ Find the config section near the top.
 Replace the current hardcoded `D:\cp\...` paths with this pattern:
 
 ```python
-BASE_DIR = r"C:\Users\shree\projects\safebrowse"
+BASE_DIR = r"<PROJECT_ROOT>"
 
 FLOW_CAPTURE_DIR = os.path.join(BASE_DIR, "flow_captures")
 PROCESSED_DIR = os.path.join(FLOW_CAPTURE_DIR, "processed")
@@ -131,7 +131,7 @@ BASE_DIR = r"D:\cp"
 to:
 
 ```python
-BASE_DIR = r"C:\Users\shree\projects\safebrowse"
+BASE_DIR = r"<PROJECT_ROOT>"
 ```
 
 ### 4.3 Fix `tshark_service.py`
@@ -145,7 +145,7 @@ save_dir = r"D:\cp\flow_captures"
 to:
 
 ```python
-save_dir = r"C:\Users\shree\projects\safebrowse\flow_captures"
+save_dir = r"<PROJECT_ROOT>\flow_captures"
 ```
 
 Then change the Tshark executable path.
@@ -213,7 +213,7 @@ iface = "1"
 From the project folder:
 
 ```powershell
-cd C:\Users\shree\projects\safebrowse
+cd <PROJECT_ROOT>
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
@@ -271,7 +271,7 @@ python -c "from xgboost import XGBClassifier; m=XGBClassifier(); m.load_model('m
 Open terminal 1:
 
 ```powershell
-cd C:\Users\shree\projects\safebrowse
+cd <PROJECT_ROOT>
 .\.venv\Scripts\Activate.ps1
 python ai_whole_pipeline.py
 ```
@@ -305,7 +305,7 @@ http://127.0.0.1:5001/parent_mappings
 Open terminal 2:
 
 ```powershell
-cd C:\Users\shree\projects\safebrowse
+cd <PROJECT_ROOT>
 .\.venv\Scripts\Activate.ps1
 python tshark_service.py
 ```
@@ -373,7 +373,7 @@ Then:
 3. Select:
 
 ```text
-C:\Users\shree\projects\safebrowse\final_tskark_extension
+<PROJECT_ROOT>\final_tskark_extension
 ```
 
 Click the extension icon and press:
@@ -401,7 +401,7 @@ Only run this if you want to send local detections to the deployed website.
 Open terminal 3:
 
 ```powershell
-cd C:\Users\shree\projects\safebrowse
+cd <PROJECT_ROOT>
 .\.venv\Scripts\Activate.ps1
 python bridge_sender.py
 ```
@@ -425,7 +425,7 @@ After setup is complete, start the project like this:
 Terminal 1:
 
 ```powershell
-cd C:\Users\shree\projects\safebrowse
+cd <PROJECT_ROOT>
 .\.venv\Scripts\Activate.ps1
 python ai_whole_pipeline.py
 ```
@@ -433,7 +433,7 @@ python ai_whole_pipeline.py
 Terminal 2:
 
 ```powershell
-cd C:\Users\shree\projects\safebrowse
+cd <PROJECT_ROOT>
 .\.venv\Scripts\Activate.ps1
 python tshark_service.py
 ```
@@ -447,7 +447,7 @@ Open extension popup -> Start Capture
 Optional terminal 3:
 
 ```powershell
-cd C:\Users\shree\projects\safebrowse
+cd <PROJECT_ROOT>
 .\.venv\Scripts\Activate.ps1
 python bridge_sender.py
 ```

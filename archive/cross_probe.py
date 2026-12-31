@@ -15,7 +15,7 @@ payload = {
     "riskScore": 0.01,
     "riskLevel": "Low",     # Trying "Low" / "Safe"
     "category": "Benign Flow",
-    "source": "friend_bridge",
+    "source": "safebrowse_bridge",
     "detectedAt": dt
 }
 

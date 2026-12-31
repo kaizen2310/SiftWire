@@ -1,22 +1,28 @@
-from flask import Flask, request, jsonify
-from flask_cors import CORS
+"""Local Flask control service for rolling Tshark packet captures."""
+
+from datetime import datetime
+import os
 import subprocess
 import threading
-import os
-import time
-from datetime import datetime
+
+from flask import Flask, jsonify
+from flask_cors import CORS
+
+import config
 
 app = Flask(__name__)
-CORS(app)
+CORS(app, resources={r"/*": {"origins": config.ALLOWED_ORIGINS}})
 
 capture_process = None
 is_running = False
-iface = "Wi-Fi"
-save_dir = r"C:\Users\shree\projects\safebrowse\flow_captures" # ✅ where .pcap files will be stored
+iface = config.TSHARK_IFACE
+save_dir = config.FLOW_CAPTURE_DIR
+tshark_exe = config.TSHARK_EXE
+capture_duration = config.TSHARK_CAPTURE_DURATION
 os.makedirs(save_dir, exist_ok=True)
 
-# 🔹 Start capturing
-@app.route('/start_capture', methods=['POST'])
+
+@app.route("/start_capture", methods=["POST"])
 def start_capture():
     global capture_process, is_running
     if is_running:
@@ -30,16 +36,19 @@ def start_capture():
             timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
             output_file = os.path.join(save_dir, f"capture_{timestamp}.pcap")
             cmd = [
-                r"C:\Program Files\Wireshark\tshark.exe",  # ✅ path to tshark.exe
+                tshark_exe,
                 "-i", iface,
-                "-a", "duration:60",  # 1-minute capture
-                "-w", output_file
+                "-a", f"duration:{capture_duration}",
+                "-w", output_file,
             ]
             try:
-                capture_process = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                capture_process = subprocess.Popen(
+                    cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                )
                 capture_process.wait()
-            except Exception as e:
-                print("⚠️ Error:", e)
+            except Exception as exc:
+                print(f"[TSHARK] Capture error: {exc}")
+                is_running = False
                 break
 
     thread = threading.Thread(target=capture_loop, daemon=True)
@@ -48,8 +57,7 @@ def start_capture():
     return jsonify({"message": "Started capturing"}), 200
 
 
-# 🔹 Stop capturing
-@app.route('/stop_capture', methods=['POST'])
+@app.route("/stop_capture", methods=["POST"])
 def stop_capture():
     global is_running, capture_process
     is_running = False
@@ -59,12 +67,18 @@ def stop_capture():
     return jsonify({"message": "Stopped capturing"}), 200
 
 
-# 🔹 Status check
-@app.route('/status', methods=['GET'])
+@app.route("/status", methods=["GET"])
 def status():
-    return jsonify({"running": is_running, "iface": iface, "folder": save_dir})
+    return jsonify({
+        "running": is_running,
+        "iface": iface,
+        "folder": save_dir,
+        "tshark": tshark_exe,
+        "duration_seconds": capture_duration,
+    })
 
 
 if __name__ == "__main__":
-    print("✅ Tshark service running on http://127.0.0.1:5000")
-    app.run(host="127.0.0.1", port=5000)
+    print(f"[TSHARK] Service running on http://{config.TSHARK_HOST}:{config.TSHARK_PORT}")
+    print(f"[TSHARK] Executable: {tshark_exe} | Interface: {iface} | Output: {save_dir}")
+    app.run(host=config.TSHARK_HOST, port=config.TSHARK_PORT)
