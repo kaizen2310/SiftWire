@@ -32,3 +32,6 @@ cicflow_output/
 test_v014_output
 .neon
 node_modules/
+
+#environment 
+.env
