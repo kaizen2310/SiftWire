@@ -106,7 +106,55 @@ def _balance_rows(X, y, max_per_class, seed=42):
     return X.iloc[keep].reset_index(drop=True), y[keep]
 
 
-def train(data_dir=None, bootstrap=False, max_per_class=200000, random_state=42):
+def _metric_value(metadata, key):
+    if not metadata:
+        return None
+    if key == "attack_f1":
+        report = metadata.get("classification_report") or {}
+        attack = report.get("Attack") or {}
+        if "f1-score" in attack:
+            return float(attack["f1-score"])
+        return None
+    if key == "accuracy":
+        report = metadata.get("classification_report") or {}
+        if "accuracy" in report:
+            return float(report["accuracy"])
+        if "accuracy" in metadata:
+            return float(metadata["accuracy"])
+    return None
+
+
+def _should_promote_model(new_metrics, prev_metrics, active_model_exists=True, force=False):
+    """Decide whether a newly trained model should replace the active model."""
+    if force:
+        return True, "forced by --force-promote"
+    if not active_model_exists or not prev_metrics:
+        return True, "no active model metadata found"
+    if prev_metrics.get("synthetic_bootstrap") and not new_metrics.get("synthetic_bootstrap"):
+        return True, "replacing synthetic bootstrap model with real model"
+    if new_metrics.get("synthetic_bootstrap") and not prev_metrics.get("synthetic_bootstrap"):
+        return False, "refusing to overwrite real model with synthetic bootstrap"
+
+    new_f1 = _metric_value(new_metrics, "attack_f1")
+    prev_f1 = _metric_value(prev_metrics, "attack_f1")
+    new_acc = _metric_value(new_metrics, "accuracy")
+    prev_acc = _metric_value(prev_metrics, "accuracy")
+
+    if new_f1 is not None and prev_f1 is not None:
+        if new_f1 > prev_f1:
+            return True, f"attack F1 improved ({prev_f1:.4f} -> {new_f1:.4f})"
+        if new_f1 < prev_f1:
+            return False, f"attack F1 regressed ({prev_f1:.4f} -> {new_f1:.4f})"
+
+    if new_acc is not None and prev_acc is not None:
+        if new_acc >= prev_acc:
+            return True, f"accuracy maintained/improved ({prev_acc:.4f} -> {new_acc:.4f})"
+        return False, f"accuracy regressed ({prev_acc:.4f} -> {new_acc:.4f})"
+
+    return True, "no comparable previous metrics available"
+
+
+def train(data_dir=None, bootstrap=False, max_per_class=200000, random_state=42, force_promote=False):
     from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
     from sklearn.model_selection import train_test_split
     from xgboost import XGBClassifier
@@ -184,7 +232,14 @@ def train(data_dir=None, bootstrap=False, max_per_class=200000, random_state=42)
     active_meta_path = config.ACTIVE_METADATA_PATH
 
     model.save_model(version_model_path)
-    shutil.copy2(version_model_path, active_model_path)
+
+    prev_meta = None
+    if os.path.exists(active_meta_path):
+        try:
+            with open(active_meta_path, "r", encoding="utf-8") as f:
+                prev_meta = json.load(f)
+        except Exception:
+            prev_meta = None
 
     metadata = {
         "model_name": "model_nfstream_features",
@@ -194,7 +249,8 @@ def train(data_dir=None, bootstrap=False, max_per_class=200000, random_state=42)
         "model_format": "xgboost_json",
         "model_path": os.path.relpath(version_model_path, PROJECT_ROOT),
         "active_model_path": os.path.relpath(active_model_path, PROJECT_ROOT),
-        "promoted_to_active": True,
+        "promoted_to_active": False,
+        "promotion_reason": "",
         "synthetic_bootstrap": synthetic_bootstrap,
         "random_state": random_state,
         "features_used_count": len(NFSTREAM_FEATURE_COLUMNS),
@@ -213,13 +269,27 @@ def train(data_dir=None, bootstrap=False, max_per_class=200000, random_state=42)
         "historical_files_used": historical_files,
     }
 
+    promote, reason = _should_promote_model(
+        metadata,
+        prev_meta,
+        active_model_exists=os.path.exists(active_model_path),
+        force=force_promote,
+    )
+    metadata["promoted_to_active"] = promote
+    metadata["promotion_reason"] = reason
+
     with open(version_meta_path, "w", encoding="utf-8") as f:
         json.dump(metadata, f, indent=2)
-    with open(active_meta_path, "w", encoding="utf-8") as f:
-        json.dump(metadata, f, indent=2)
+
+    if promote:
+        shutil.copy2(version_model_path, active_model_path)
+        with open(active_meta_path, "w", encoding="utf-8") as f:
+            json.dump(metadata, f, indent=2)
+        print(f"[RETRAIN] Promoted active model: {active_model_path} ({reason})")
+    else:
+        print(f"[RETRAIN] Kept existing active model ({reason})")
 
     print(f"[RETRAIN] Saved versioned model: {version_model_path}")
-    print(f"[RETRAIN] Promoted active model: {active_model_path}")
     print(f"[RETRAIN] Accuracy: {acc * 100:.2f}% | synthetic_bootstrap={synthetic_bootstrap}")
     return 0
 
@@ -243,6 +313,11 @@ def build_arg_parser():
         help="Maximum rows per class (Benign / Attack) used during real training.",
     )
     parser.add_argument("--random-state", type=int, default=42)
+    parser.add_argument(
+        "--force-promote",
+        action="store_true",
+        help="Promote the trained model even if metrics do not beat the active model.",
+    )
     return parser
 
 
@@ -254,5 +329,6 @@ if __name__ == "__main__":
             bootstrap=args.bootstrap,
             max_per_class=args.max_per_class,
             random_state=args.random_state,
+            force_promote=args.force_promote,
         )
     )

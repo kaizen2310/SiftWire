@@ -75,15 +75,23 @@ class TestNormalizationAndFeatures(unittest.TestCase):
         self.assertNotIn("shree", json.dumps(meta).lower())
 
     def test_domain_normalization_logic(self):
-        def normalize(value):
-            value = str(value or "").strip()
-            if not value:
-                return ""
-            parsed = urlparse(value if "://" in value else f"//{value}")
-            host = parsed.netloc or parsed.path.split("/")[0]
-            if host and any(c.isalpha() for c in host):
-                return host.lower().removeprefix("www.")
-            return value
+        # Keep stdlib-only compatibility: import from ai_whole_pipeline when deps exist.
+        try:
+            import sys
+
+            if PROJECT_ROOT not in sys.path:
+                sys.path.insert(0, PROJECT_ROOT)
+            from ai_whole_pipeline import normalize_observable as normalize
+        except ImportError:
+            def normalize(value):
+                value = str(value or "").strip()
+                if not value:
+                    return ""
+                parsed = urlparse(value if "://" in value else f"//{value}")
+                host = parsed.netloc or parsed.path.split("/")[0]
+                if host and any(c.isalpha() for c in host):
+                    return host.lower().removeprefix("www.")
+                return value
 
         self.assertEqual(normalize("https://WWW.Example.com/path"), "example.com")
         self.assertEqual(normalize("chatgpt.com"), "chatgpt.com")
@@ -98,9 +106,67 @@ class TestNormalizationAndFeatures(unittest.TestCase):
         from model_training import retrain_model as rm
 
         self.assertEqual(len(rm.NFSTREAM_FEATURE_COLUMNS), 31)
-        args = rm.build_arg_parser().parse_args(["--bootstrap", "--max-per-class", "100"])
+        args = rm.build_arg_parser().parse_args(
+            ["--bootstrap", "--max-per-class", "100", "--force-promote"]
+        )
         self.assertTrue(args.bootstrap)
         self.assertEqual(args.max_per_class, 100)
+        self.assertTrue(args.force_promote)
+
+    def test_model_promotion_gating(self):
+        import sys
+
+        if PROJECT_ROOT not in sys.path:
+            sys.path.insert(0, PROJECT_ROOT)
+        from model_training import retrain_model as rm
+
+        base = {
+            "synthetic_bootstrap": False,
+            "accuracy": 0.98,
+            "classification_report": {"Attack": {"f1-score": 0.98}, "accuracy": 0.98},
+        }
+        better = {
+            "synthetic_bootstrap": False,
+            "accuracy": 0.985,
+            "classification_report": {"Attack": {"f1-score": 0.99}, "accuracy": 0.985},
+        }
+        worse = {
+            "synthetic_bootstrap": False,
+            "accuracy": 0.95,
+            "classification_report": {"Attack": {"f1-score": 0.94}, "accuracy": 0.95},
+        }
+        synth = {
+            "synthetic_bootstrap": True,
+            "accuracy": 1.0,
+            "classification_report": {"Attack": {"f1-score": 1.0}, "accuracy": 1.0},
+        }
+
+        self.assertTrue(rm._should_promote_model(better, base)[0])
+        self.assertFalse(rm._should_promote_model(worse, base)[0])
+        self.assertTrue(rm._should_promote_model(worse, base, force=True)[0])
+        self.assertFalse(rm._should_promote_model(synth, base)[0])
+        self.assertTrue(rm._should_promote_model(base, synth)[0])
+        self.assertTrue(rm._should_promote_model(worse, None, active_model_exists=False)[0])
+
+    def test_nfstream_timeout_and_bridge_risk_levels(self):
+        import sys
+        import time
+
+        if PROJECT_ROOT not in sys.path:
+            sys.path.insert(0, PROJECT_ROOT)
+        try:
+            from ai_whole_pipeline import _run_with_timeout
+            import bridge_sender
+        except ImportError:
+            self.skipTest("Optional runtime dependencies not installed")
+
+        self.assertEqual(_run_with_timeout(lambda: 42, timeout=1), 42)
+        with self.assertRaises(TimeoutError):
+            _run_with_timeout(lambda: time.sleep(1.5), timeout=0.1)
+
+        self.assertEqual(bridge_sender._risk_level_for_score(0.92), "High")
+        self.assertEqual(bridge_sender._risk_level_for_score(0.55), "Medium")
+        self.assertEqual(bridge_sender._risk_level_for_score(0.12), "Low")
 
 
 if __name__ == "__main__":

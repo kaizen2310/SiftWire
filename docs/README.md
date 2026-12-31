@@ -1,5 +1,7 @@
 # AI-Powered Network Traffic Analysis & Blocking System
 
+> **Note (Legacy Documentation):** This document describes an earlier version of the project (Java `CICFlowMeter-4.0`, 20-minute retraining). For the current NFStream + XGBoost + Chrome MV3 + Cloud Dashboard documentation, see the root [`README.md`](../README.md).
+
 This project implements a real-time network traffic analysis system that detects and blocks malicious traffic using an XGBoost machine learning model. It includes a browser extension for capturing traffic and a backend Python pipeline for processing, classification, and automatic model retraining.
 
 ## Features

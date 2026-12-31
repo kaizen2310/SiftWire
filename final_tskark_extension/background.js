@@ -153,12 +153,16 @@ async function updateTsharkRules() {
 
 async function applyTsharkBlockingRules() {
     try {
-        
+        const { enabled } = await chrome.storage.local.get("enabled");
         const existing = await chrome.declarativeNetRequest.getDynamicRules();
         const existingTsharkIds = existing.filter(r => r.id >= RULE_BASE_ID_TSHARK).map(r => r.id);
 
         if (existingTsharkIds.length) {
             await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: existingTsharkIds });
+        }
+
+        if (enabled === false) {
+            return;
         }
 
         const rules = [];
@@ -289,12 +293,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         console.log(`🔧 Toggle received: ${msg.enabled ? 'ON' : 'OFF'}`);
         if (msg.enabled) {
             updateSiftWireRules();
+            applyTsharkBlockingRules();
         } else {
-            chrome.declarativeNetRequest.updateDynamicRules({
-                removeRuleIds: Array.from({ length: 5000 }, (_, i) => i + 1),
-                addRules: []
-            });
-            console.log(" SiftWire rules removed");
+            (async () => {
+                const existing = await chrome.declarativeNetRequest.getDynamicRules();
+                const tsharkIds = existing.filter(r => r.id >= RULE_BASE_ID_TSHARK).map(r => r.id);
+                const staticIds = Array.from({ length: 5000 }, (_, i) => i + 1);
+                await chrome.declarativeNetRequest.updateDynamicRules({
+                    removeRuleIds: [...staticIds, ...tsharkIds],
+                    addRules: []
+                });
+                console.log(" SiftWire rules removed");
+            })().catch(e => console.error("Failed to remove rules on toggle off:", e));
         }
     } else if (msg.type === "bypass") {
         try {

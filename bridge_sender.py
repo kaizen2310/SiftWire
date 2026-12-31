@@ -53,19 +53,32 @@ def get_domain(url):
         return url
 
 
-def send_unsafe_to_website(url, risk_score=0.99, category="Malicious Flow"):
+def _risk_level_for_score(score):
+    if score >= 0.7:
+        return "High"
+    if score >= 0.4:
+        return "Medium"
+    return "Low"
+
+
+def send_unsafe_to_website(url, risk_score=None, category="Malicious Flow"):
     """Send an unsafe parent domain to /api/ingest/unsafe-url."""
     if not url or url == "unknown":
         return
     if not url.startswith("http"):
         url = f"http://{url}"
 
+    try:
+        score = 0.99 if risk_score is None else max(0.0, min(1.0, float(risk_score)))
+    except (TypeError, ValueError):
+        score = 0.99
+
     domain = get_domain(url)
     payload = {
         "url": url,
         "domain": domain,
-        "riskScore": float(risk_score),
-        "riskLevel": "High",
+        "riskScore": score,
+        "riskLevel": _risk_level_for_score(score),
         "category": category,
         "source": SOURCE_LABEL,
         "detectedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
@@ -83,18 +96,23 @@ def send_unsafe_to_website(url, risk_score=0.99, category="Malicious Flow"):
         print(f"[BRIDGE] Error sending unsafe {url}: {exc}")
 
 
-def send_safe_to_website(url, category="Benign Flow"):
+def send_safe_to_website(url, risk_score=None, category="Benign Flow"):
     """Send a safe parent domain directly to /api/ingest/safe-url."""
     if not url or url == "unknown":
         return
     if not url.startswith("http"):
         url = f"http://{url}"
 
+    try:
+        score = 0.0 if risk_score is None else max(0.0, min(1.0, float(risk_score)))
+    except (TypeError, ValueError):
+        score = 0.0
+
     domain = get_domain(url)
     payload = {
         "url": url,
         "domain": domain,
-        "riskScore": 0.0,
+        "riskScore": score,
         "riskLevel": "Low",
         "category": category,
         "source": SOURCE_LABEL,
@@ -125,16 +143,18 @@ def run_bridge():
         try:
             data = fetch_local_data(LOCAL_ALERTS_URL)
             if data:
+                scores = data.get("scores") or {}
                 for item in data.get("blocked_parents", []):
                     if item not in sent_unsafe:
-                        send_unsafe_to_website(item)
+                        send_unsafe_to_website(item, risk_score=scores.get(item))
                         sent_unsafe.add(item)
 
             data = fetch_local_data(LOCAL_SAFE_URL)
             if data:
-                for item in data.get("safe_parents", []):
+                scores = data.get("scores") or {}
+                for item in data.get("safe_urls", []):
                     if item not in sent_safe:
-                        send_safe_to_website(item)
+                        send_safe_to_website(item, risk_score=scores.get(item))
                         sent_safe.add(item)
 
             timestamp = datetime.now().strftime("%H:%M:%S")

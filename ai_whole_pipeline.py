@@ -14,6 +14,7 @@ import glob
 import shutil
 import subprocess
 import threading
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from datetime import datetime
 import socket
 import json
@@ -83,6 +84,8 @@ blocked_parents = set()   # parent domains / fallback IPs marked attack
 safe_parents = set()      # parent domains / fallback IPs marked safe
 blocked_ips = set()       # raw unsafe IPs
 safe_ips = set()          # raw safe IPs
+blocked_scores = {}       # observable -> max attack probability (0.0..1.0)
+safe_scores = {}          # observable -> latest attack probability (0.0..1.0)
 last_model_update_time = None # Timestamp of last model reload
 
 alerts_log_lock = threading.Lock()
@@ -189,6 +192,22 @@ def find_parent_for_source(source):
 LAST_NFSTREAM_LOG = os.path.join(LOG_DIR, "last_nfstream.log")
 
 
+def _run_with_timeout(fn, timeout):
+    """Run fn() in a worker thread and raise TimeoutError if it exceeds timeout seconds."""
+    if not timeout or timeout <= 0:
+        return fn()
+    executor = ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(fn)
+    try:
+        return future.result(timeout=timeout)
+    except FuturesTimeoutError as exc:
+        future.cancel()
+        executor.shutdown(wait=False, cancel_futures=True)
+        raise TimeoutError(f"Operation timed out after {timeout}s") from exc
+    finally:
+        executor.shutdown(wait=False)
+
+
 def run_nfstream(input_dir, output_dir, timeout=NFSTREAM_TIMEOUT):
     """
     Run nfstream on the input directory using NFStreamer.
@@ -217,17 +236,31 @@ def run_nfstream(input_dir, output_dir, timeout=NFSTREAM_TIMEOUT):
         log_messages.append(f"Processing {pcap_base}")
         
         try:
-            # Create NFStreamer and extract flows
-            streamer = NFStreamer(source=pcap_file, statistical_analysis=True)
-            flows_df = streamer.to_pandas()
-            
+            # Create NFStreamer and extract flows with timeout enforcement
+            def _extract():
+                streamer = NFStreamer(source=pcap_file, statistical_analysis=True)
+                return streamer.to_pandas()
+
+            flows_df = _run_with_timeout(_extract, timeout)
+
             if flows_df.empty:
                 log_messages.append(f"  WARNING: No flows extracted from {pcap_base}")
                 continue
-            
+
             log_messages.append(f"  Extracted {len(flows_df)} flows")
             all_flows.append(flows_df)
-            
+
+        except TimeoutError as te:
+            msg = f"  TIMEOUT processing {pcap_base}: {te}"
+            log_messages.append(msg)
+            print(f"[nfstream] Timeout processing {pcap_base}: {te}")
+            if SAVE_NFSTREAM_LOGS:
+                try:
+                    with open(LAST_NFSTREAM_LOG, "w", encoding="utf-8") as f:
+                        f.write("\n".join(log_messages))
+                except Exception:
+                    pass
+            return False, f"nfstream-timeout: {pcap_base}"
         except Exception as e:
             log_messages.append(f"  ERROR processing {pcap_base}: {e}")
             print(f"[nfstream] Error processing {pcap_base}: {e}")
@@ -385,7 +418,7 @@ def normalize_url_from_row(df_row, url_col, dst_ip_col):
     return "unknown"
 
 # ===== Append logs =====
-def append_alert(parent_or_source, pcap_name, csvname, flow_idx):
+def append_alert(parent_or_source, pcap_name, csvname, flow_idx, confidence=None):
     parent_or_source = normalize_observable(parent_or_source)
     if not parent_or_source:
         return
@@ -408,9 +441,14 @@ def append_alert(parent_or_source, pcap_name, csvname, flow_idx):
     else:
         safe_ips.discard(parent_or_source)
         blocked_ips.add(parent_or_source)
+    safe_scores.pop(parent_or_source, None)
+    if confidence is not None:
+        score = max(0.0, min(1.0, float(confidence)))
+        prev = blocked_scores.get(parent_or_source)
+        blocked_scores[parent_or_source] = score if prev is None else max(prev, score)
     print(f"[ALERT] Logged Attack: {parent_or_source} (flow {flow_idx})")
 
-def append_safe(parent_or_source, pcap_name, csvname, flow_idx):
+def append_safe(parent_or_source, pcap_name, csvname, flow_idx, confidence=None):
     parent_or_source = normalize_observable(parent_or_source)
     if not parent_or_source:
         return
@@ -426,12 +464,15 @@ def append_safe(parent_or_source, pcap_name, csvname, flow_idx):
     with safe_log_lock:
         header = not os.path.exists(SAFE_CSV)
         pd.DataFrame([row]).to_csv(SAFE_CSV, mode="a", index=False, header=header)
+    is_blocked = parent_or_source in blocked_parents or parent_or_source in blocked_ips
     if is_probably_domain(parent_or_source):
         if parent_or_source not in blocked_parents:
             safe_parents.add(parent_or_source)
     else:
         if parent_or_source not in blocked_ips:
             safe_ips.add(parent_or_source)
+    if not is_blocked and confidence is not None:
+        safe_scores[parent_or_source] = max(0.0, min(1.0, float(confidence)))
 
 def is_probably_domain(s):
     s = str(s).strip()
@@ -494,6 +535,13 @@ def process_csv(csv_path, source_pcap):
     print(f"[MODEL] Predicting flows from: {os.path.basename(csv_path)}")
     try:
         preds = model.predict(X)
+        probs = None
+        if hasattr(model, "predict_proba"):
+            try:
+                proba_matrix = model.predict_proba(X)
+                probs = [float(p[1]) if len(p) > 1 else float(p[0]) for p in proba_matrix]
+            except Exception as pe:
+                print(f"[MODEL] predict_proba unavailable, using binary predictions: {pe}")
         print(f"[MODEL] Predictions generated: {len(preds)}")
     except Exception as e:
         print(f"[MODEL] Prediction error: {e}")
@@ -534,15 +582,17 @@ def process_csv(csv_path, source_pcap):
         if idx < 3:
             print(f"[DEBUG FLOW {idx}] url_or_ip={url_or_ip} parent={parent} label={label} pred={pred}")
 
+        confidence = probs[idx] if probs is not None and idx < len(probs) else None
+
         if int(pred) == 1:
             try:
-                append_alert(label, source_pcap, csv_path, idx)
+                append_alert(label, source_pcap, csv_path, idx, confidence=confidence)
                 saved_alerts += 1
             except Exception as e:
                 print(f"[ERROR] processing alert: {e}")
         else:
             try:
-                append_safe(label, source_pcap, csv_path, idx)
+                append_safe(label, source_pcap, csv_path, idx, confidence=confidence)
                 saved_safe += 1
             except Exception as e:
                 print(f"[ERROR] processing safe: {e}")
@@ -704,6 +754,7 @@ def watcher_loop():
                     
                     if not moved:
                         print(f"[WATCHER] Failed to move {base} after multiple attempts.")
+                    seen.add(base)
                 else:
                     print("[WATCHER] Processing failed for some CSVs; leaving pcap for retry.")
 
@@ -713,8 +764,6 @@ def watcher_loop():
                         shutil.rmtree(isolated_dir)
                     except Exception:
                         pass
-
-                seen.add(base)
             time.sleep(POLL_INTERVAL)
         except KeyboardInterrupt:
             print("[WATCHER] KeyboardInterrupt - exiting watcher.")
@@ -886,23 +935,29 @@ CORS(app, resources={r"/*": {"origins": config.ALLOWED_ORIGINS}})
 
 @app.route("/alerts", methods=["GET"])
 def get_alerts():
-    """Return blocked parent domains (or IP fallback)."""
+    """Return blocked parent domains (or IP fallback) and optional confidence scores."""
     with alerts_log_lock:
         parents = sorted(list(blocked_parents))
         ips = sorted(list(blocked_ips))
-        return jsonify({"blocked_parents": parents, "blocked_ips": ips})
+        all_blocked = set(parents) | set(ips)
+        scores = {k: round(float(v), 4) for k, v in blocked_scores.items() if k in all_blocked}
+        return jsonify({"blocked_parents": parents, "blocked_ips": ips, "scores": scores})
 
 @app.route("/safe_flows", methods=["GET"])
 def get_safe_flows():
     with safe_log_lock:
         parents = sorted(list(safe_parents - blocked_parents))
         ips = sorted(list(safe_ips - blocked_ips))
-        return jsonify({"safe_parents": parents, "safe_ips": ips})
+        all_safe = set(parents) | set(ips)
+        scores = {k: round(float(v), 4) for k, v in safe_scores.items() if k in all_safe}
+        return jsonify({"safe_parents": parents, "safe_ips": ips, "scores": scores})
 
 @app.route("/safe_urls", methods=["GET"])
 def safe_urls_alias():
     with safe_log_lock:
-        return jsonify({"safe_urls": sorted(list(safe_parents - blocked_parents))})
+        urls = sorted(list(safe_parents - blocked_parents))
+        scores = {k: round(float(v), 4) for k, v in safe_scores.items() if k in urls}
+        return jsonify({"safe_urls": urls, "scores": scores})
 
 @app.route("/unsafe_urls", methods=["GET"])
 def unsafe_urls_alias():
@@ -1021,9 +1076,11 @@ def clear_all():
     with alerts_log_lock:
         blocked_parents.clear()
         blocked_ips.clear()
+        blocked_scores.clear()
     with safe_log_lock:
         safe_parents.clear()
         safe_ips.clear()
+        safe_scores.clear()
     for path in [ALERTS_CSV, SAFE_CSV]:
         try:
             if os.path.exists(path):
